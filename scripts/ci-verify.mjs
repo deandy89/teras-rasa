@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import crypto from "node:crypto";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
 const PORT = Number(process.env.CI_TEST_PORT || 3010);
@@ -273,9 +274,7 @@ async function runSuite() {
 }
 
 async function main() {
-  const dataDir = path.resolve(process.cwd(), ".data");
-  const hadData = fs.existsSync(dataDir);
-  if (!hadData) fs.mkdirSync(dataDir, { recursive: true });
+  const tempDbDir = fs.mkdtempSync(path.join(os.tmpdir(), "teras-rasa-e2e-"));
 
   const isWin = process.platform === "win32";
   const server = spawn(
@@ -286,7 +285,15 @@ async function main() {
     {
       cwd: process.cwd(),
       stdio: "pipe",
-      env: { ...process.env, PORT: String(PORT) },
+      env: {
+        ...process.env,
+        PORT: String(PORT),
+        USE_EMBEDDED_TEST_DB: "1",
+        PGLITE_DATA_DIR: tempDbDir,
+        QRIS_PROVIDER: "LOCAL_SIMULATOR",
+        IPAYMU_VA: "",
+        IPAYMU_API_KEY: "",
+      },
     }
   );
 
@@ -312,11 +319,9 @@ async function main() {
     } else {
       server.kill("SIGTERM");
     }
-    if (!hadData) {
-      setTimeout(() => {
-        fs.rmSync(dataDir, { recursive: true, force: true });
-      }, 600);
-    }
+    setTimeout(() => {
+      fs.rmSync(tempDbDir, { recursive: true, force: true });
+    }, 800);
   }
 }
 

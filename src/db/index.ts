@@ -28,7 +28,10 @@ export function getDbState(): GlobalDbState {
 }
 
 export function isExternalPostgres(): boolean {
-  return Boolean(process.env.DATABASE_URL?.trim());
+  return (
+    process.env.USE_EMBEDDED_TEST_DB !== "1" &&
+    Boolean(process.env.DATABASE_URL?.trim())
+  );
 }
 
 export function getDb(): AppDatabase {
@@ -36,7 +39,7 @@ export function getDb(): AppDatabase {
   if (state.db) return state.db;
 
   const databaseUrl = process.env.DATABASE_URL?.trim();
-  if (databaseUrl) {
+  if (process.env.USE_EMBEDDED_TEST_DB !== "1" && databaseUrl) {
     const isLocalHost =
       databaseUrl.includes("localhost") || databaseUrl.includes("127.0.0.1");
     const pool = new Pool({
@@ -49,7 +52,9 @@ export function getDb(): AppDatabase {
     return state.db;
   }
 
-  const dataDir = path.resolve(process.cwd(), ".data", "teras-rasa-pg");
+  const dataDir = process.env.PGLITE_DATA_DIR
+    ? path.resolve(process.env.PGLITE_DATA_DIR)
+    : path.resolve(process.cwd(), ".data", "teras-rasa-pg");
   fs.mkdirSync(dataDir, { recursive: true });
   const pglite = new PGlite(dataDir);
   state.pglite = pglite;

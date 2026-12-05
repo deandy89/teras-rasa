@@ -10,6 +10,8 @@
   --status-danger: #B83A2D;
   --border-subtle: #E5D9C7;
   --border-brass: rgba(176, 137, 76, 0.45);
+  --font-editorial: "Cormorant Garamond";
+  --font-ui: "Plus Jakarta Sans";
 }
 
 @theme inline {
