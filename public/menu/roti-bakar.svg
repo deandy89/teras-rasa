@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 180" fill="none">
+  <rect width="240" height="180" rx="16" fill="#F2E7D6"/>
+  <circle cx="120" cy="96" r="56" fill="#E3D0B3"/>
+  <ellipse cx="120" cy="112" rx="68" ry="34" fill="#FAF6F0" stroke="#3B281E" stroke-width="3"/>
+  <!-- Toasted Bread Triangles -->
+  <path d="M76 108L114 60l48 48H76z" fill="#D9A35B" stroke="#3B281E" stroke-width="3" stroke-linejoin="round"/>
+  <path d="M88 104l26-34 36 34H88z" fill="#EFC37D"/>
+  <path d="M98 118l38-48 34 48H98z" fill="#C68740" stroke="#3B281E" stroke-width="3" stroke-linejoin="round"/>
+  <!-- Chocolate Drizzle -->
+  <path d="M112 88c10-4 22 6 34 0M118 98c10-4 20 6 30 0" stroke="#472818" stroke-width="3.5" stroke-linecap="round"/>
+</svg>

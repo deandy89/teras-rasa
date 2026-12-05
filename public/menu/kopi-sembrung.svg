@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 180" fill="none">
+  <rect width="240" height="180" rx="16" fill="#EFE4D3"/>
+  <circle cx="120" cy="96" r="56" fill="#DECBB0"/>
+  <ellipse cx="120" cy="130" rx="54" ry="13" fill="#FAF6F0" stroke="#3B281E" stroke-width="2.5"/>
+  <!-- Speckled Enamel Cup like Brand Logo -->
+  <path d="M84 64h72v46c0 12-16 18-36 18s-36-6-36-18V64z" fill="#FAF6F0" stroke="#3B281E" stroke-width="3"/>
+  <path d="M156 74h12a10 10 0 0 1 0 20h-12" stroke="#3B281E" stroke-width="3"/>
+  <ellipse cx="120" cy="64" rx="36" ry="10" fill="#3B281E"/>
+  <ellipse cx="120" cy="65" rx="30" ry="7" fill="#4D2E1D"/>
+  <!-- Enamel speckles -->
+  <circle cx="102" cy="84" r="2" fill="#B0894C"/>
+  <circle cx="136" cy="94" r="2" fill="#B0894C"/>
+  <circle cx="116" cy="104" r="1.5" fill="#3B281E"/>
+  <path d="M110 42c-2-6 4-10 2-15M128 40c-2-6 4-10 2-15" stroke="#B0894C" stroke-width="2.5" stroke-linecap="round"/>
+</svg>

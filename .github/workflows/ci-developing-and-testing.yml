@@ -1,0 +1,52 @@
+name: CI — Developing & Testing Gate
+
+on:
+  push:
+    branches:
+      - develop
+      - staging
+  pull_request:
+    branches:
+      - develop
+      - staging
+      - main
+
+jobs:
+  verify:
+    name: Typecheck, Lint, Build & Security E2E
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: TypeScript typecheck
+        run: npm run typecheck
+
+      - name: ESLint check
+        run: npm run lint
+
+      - name: Production build (embedded test mode)
+        env:
+          QRIS_PROVIDER: LOCAL_SIMULATOR
+          QRIS_ENV: sandbox
+          QRIS_WEBHOOK_SECRET: ci-test-webhook-secret
+          AUTH_SESSION_SECRET: ci-test-session-secret
+        run: npm run build
+
+      - name: Run E2E Functional & RBAC Security Suite
+        env:
+          QRIS_PROVIDER: LOCAL_SIMULATOR
+          QRIS_ENV: sandbox
+          QRIS_WEBHOOK_SECRET: ci-test-webhook-secret
+          AUTH_SESSION_SECRET: ci-test-session-secret
+        run: npm run test:e2e

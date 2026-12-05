@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 180" fill="none">
+  <rect width="240" height="180" rx="16" fill="#F2E8D8"/>
+  <circle cx="120" cy="96" r="56" fill="#E1CEB2"/>
+  <ellipse cx="120" cy="106" rx="68" ry="36" fill="#FAF6F0" stroke="#3B281E" stroke-width="3"/>
+  <!-- Peanut Sauce Pool -->
+  <ellipse cx="126" cy="114" rx="44" ry="18" fill="#8C532A" opacity="0.88"/>
+  <!-- Satay Skewers -->
+  <g stroke="#3B281E" stroke-width="2.2">
+    <path d="M62 72l108 54" stroke="#B0894C" stroke-width="3" stroke-linecap="round"/>
+    <circle cx="88" cy="85" r="9" fill="#9E5629"/>
+    <circle cx="104" cy="93" r="9" fill="#7D411E"/>
+    <circle cx="120" cy="101" r="9" fill="#9E5629"/>
+    <circle cx="136" cy="109" r="8" fill="#7D411E"/>
+    <path d="M74 60l106 54" stroke="#B0894C" stroke-width="3" stroke-linecap="round"/>
+    <circle cx="100" cy="73" r="9" fill="#A65C2E"/>
+    <circle cx="116" cy="81" r="9" fill="#7D411E"/>
+    <circle cx="132" cy="89" r="9" fill="#A65C2E"/>
+    <circle cx="148" cy="97" r="8" fill="#7D411E"/>
+  </g>
+</svg>

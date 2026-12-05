@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 180" fill="none">
+  <rect width="240" height="180" rx="16" fill="#F2E7D5"/>
+  <circle cx="120" cy="96" r="54" fill="#E1CEB1"/>
+  <!-- Clay / Ceramic Teapot + Cup -->
+  <ellipse cx="120" cy="130" rx="54" ry="12" fill="#FAF6F0" stroke="#3B281E" stroke-width="2.5"/>
+  <path d="M84 74h72v40c0 12-16 18-36 18s-36-6-36-18V74z" fill="#B0894C" stroke="#3B281E" stroke-width="3"/>
+  <path d="M156 82h11a9 9 0 0 1 0 18h-11" stroke="#3B281E" stroke-width="3"/>
+  <ellipse cx="120" cy="74" rx="36" ry="10" fill="#C87D28" stroke="#3B281E" stroke-width="2.5"/>
+  <!-- Cinnamon & Lemongrass garnish -->
+  <path d="M134 52l-16 26" stroke="#5B351E" stroke-width="5" stroke-linecap="round"/>
+  <path d="M102 74c6-5 14-5 20 0" stroke="#FAF6F0" stroke-width="2" stroke-linecap="round"/>
+  <path d="M108 50c-2-5 4-9 2-14M124 46c-2-5 4-9 2-14" stroke="#B0894C" stroke-width="2.2" stroke-linecap="round"/>
+</svg>

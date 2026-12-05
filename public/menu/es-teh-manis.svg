@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 180" fill="none">
+  <rect width="240" height="180" rx="16" fill="#F2E9D8"/>
+  <circle cx="120" cy="95" r="55" fill="#E3D3B8"/>
+  <!-- Iced Tea Glass -->
+  <path d="M90 42h60l-7 102c-1 6-10 10-23 10s-22-4-23-10L90 42z" fill="#FAF6F0" stroke="#3B281E" stroke-width="3"/>
+  <path d="M92 62h56l-6 80c-1 4-9 8-22 8s-21-4-22-8L92 62z" fill="#C87D28" opacity="0.88"/>
+  <rect x="98" y="54" width="16" height="15" rx="3" transform="rotate(-12 98 54)" fill="#FFFDF8" opacity="0.85" stroke="#B0894C" stroke-width="1.5"/>
+  <rect x="120" y="58" width="16" height="15" rx="3" transform="rotate(14 120 58)" fill="#FFFDF8" opacity="0.85" stroke="#B0894C" stroke-width="1.5"/>
+  <!-- Mint leaf -->
+  <path d="M132 34c10-6 18 0 18 8-8 6-16 2-18-8z" fill="#2E6F40" stroke="#3B281E" stroke-width="2"/>
+  <path d="M104 28l10 34" stroke="#B0894C" stroke-width="4" stroke-linecap="round"/>
+</svg>

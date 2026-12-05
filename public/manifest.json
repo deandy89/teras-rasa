@@ -1,0 +1,24 @@
+{
+  "name": "TERAS RASA — Warisan Nusantara",
+  "short_name": "Teras Rasa",
+  "description": "Sistem Pengelolaan Kafe Terpadu: Self-Order QR, POS Kasir, KDS Dapur & Barista, Inventaris, dan Audit QRIS",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#F5EFE6",
+  "theme_color": "#3B281E",
+  "orientation": "any",
+  "icons": [
+    {
+      "src": "/brand/teras-rasa-logo.jpg",
+      "sizes": "512x512",
+      "type": "image/jpeg",
+      "purpose": "any"
+    },
+    {
+      "src": "/brand/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 180" fill="none">
+  <rect width="240" height="180" rx="16" fill="#F4EAD9"/>
+  <circle cx="120" cy="96" r="56" fill="#E6D5BD"/>
+  <!-- White Porcelain Saucer & Cup -->
+  <ellipse cx="120" cy="126" rx="56" ry="15" fill="#FAF6F0" stroke="#3B281E" stroke-width="2.5"/>
+  <path d="M84 70h72v40c0 14-16 22-36 22s-36-8-36-22V70z" fill="#FFFFFF" stroke="#3B281E" stroke-width="3"/>
+  <path d="M156 78h11a10 10 0 0 1 0 20h-11" stroke="#3B281E" stroke-width="3"/>
+  <ellipse cx="120" cy="70" rx="36" ry="11" fill="#EFE7DC" stroke="#3B281E" stroke-width="2.5"/>
+  <ellipse cx="120" cy="71" rx="30" ry="8" fill="#23140D"/>
+  <path d="M104 70c8-3 22-3 30 0" stroke="#B0894C" stroke-width="2" stroke-linecap="round"/>
+  <path d="M110 44c-2-6 4-10 2-16M126 42c-2-6 4-10 2-16" stroke="#B0894C" stroke-width="2.2" stroke-linecap="round"/>
+</svg>

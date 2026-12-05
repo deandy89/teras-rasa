@@ -1,0 +1,62 @@
+name: Deploy — Production
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+env:
+  VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+  VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+
+jobs:
+  verify:
+    name: Verify Production Gate (Typecheck, Build, E2E)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - name: Build & verify security gates
+        env:
+          QRIS_PROVIDER: LOCAL_SIMULATOR
+          QRIS_ENV: sandbox
+          QRIS_WEBHOOK_SECRET: ci-prod-gate-webhook-secret
+          AUTH_SESSION_SECRET: ci-prod-gate-session-secret
+        run: |
+          npm run build
+          npm run test:e2e
+
+  deploy-production:
+    name: Deploy to Production on Vercel
+    needs: verify
+    if: ${{ vars.ENABLE_VERCEL_DEPLOY == 'true' }}
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install pinned Vercel CLI
+        run: npm install -g vercel@41.4.1
+      - name: Pull Vercel Production Environment
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: vercel pull --yes --environment=production
+      - name: Build Production Output
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: vercel build --prod
+      - name: Deploy Production Prebuilt
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: vercel deploy --prebuilt --prod --yes

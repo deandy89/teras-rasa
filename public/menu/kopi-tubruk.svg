@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 180" fill="none">
+  <rect width="240" height="180" rx="16" fill="#F2E7D8"/>
+  <circle cx="120" cy="96" r="56" fill="#E6D4BC"/>
+  <!-- Saucer -->
+  <ellipse cx="120" cy="128" rx="58" ry="16" fill="#FAF6F0" stroke="#3B281E" stroke-width="3"/>
+  <ellipse cx="120" cy="126" rx="44" ry="10" stroke="#B0894C" stroke-width="1.5" stroke-dasharray="4 3"/>
+  <!-- Classic Ceramic Mug -->
+  <path d="M84 72h72v44c0 12-16 20-36 20s-36-8-36-20V72z" fill="#7C4B2A" stroke="#3B281E" stroke-width="3"/>
+  <path d="M156 80h12a11 11 0 0 1 0 22h-12" stroke="#3B281E" stroke-width="3" fill="none"/>
+  <ellipse cx="120" cy="72" rx="36" ry="12" fill="#5A331C" stroke="#3B281E" stroke-width="3"/>
+  <ellipse cx="120" cy="73" rx="30" ry="9" fill="#2A1810"/>
+  <!-- Crema / Brew ring -->
+  <ellipse cx="115" cy="72" rx="18" ry="4" fill="#B0894C" opacity="0.55"/>
+  <!-- Steam -->
+  <path d="M106 50c-3-7 5-12 2-20M122 46c-3-7 5-12 2-20M136 52c-3-6 4-11 2-18" stroke="#B0894C" stroke-width="2.5" stroke-linecap="round"/>
+</svg>

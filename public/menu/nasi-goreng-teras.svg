@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 180" fill="none">
+  <rect width="240" height="180" rx="16" fill="#F3E8D4"/>
+  <circle cx="120" cy="96" r="56" fill="#E4CEB0"/>
+  <ellipse cx="120" cy="106" rx="68" ry="38" fill="#3B281E" stroke="#B0894C" stroke-width="3"/>
+  <ellipse cx="120" cy="104" rx="54" ry="28" fill="#9E5623"/>
+  <!-- Two Sunny-side Eggs & Skewers -->
+  <ellipse cx="102" cy="96" rx="18" ry="13" fill="#FFFDF8" stroke="#3B281E" stroke-width="2"/>
+  <circle cx="102" cy="96" r="7" fill="#F5AE26"/>
+  <ellipse cx="134" cy="106" rx="16" ry="12" fill="#FFFDF8" stroke="#3B281E" stroke-width="2"/>
+  <circle cx="134" cy="106" r="6" fill="#F5AE26"/>
+  <!-- Krupuk & Greens -->
+  <path d="M148 80c10-4 20 4 14 14-8 4-16 0-14-14z" fill="#F3D6A4" stroke="#3B281E" stroke-width="2"/>
+  <circle cx="76" cy="110" r="9" fill="#2E6F40" stroke="#3B281E" stroke-width="2"/>
+</svg>

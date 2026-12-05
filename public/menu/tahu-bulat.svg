@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 180" fill="none">
+  <rect width="240" height="180" rx="16" fill="#F3EAD9"/>
+  <circle cx="120" cy="96" r="56" fill="#E2CFBA"/>
+  <!-- Clay Plate -->
+  <ellipse cx="120" cy="106" rx="62" ry="38" fill="#9E734F" stroke="#3B281E" stroke-width="3"/>
+  <ellipse cx="120" cy="106" rx="50" ry="29" fill="#7F5738"/>
+  <!-- Crispy Golden Tofu Balls -->
+  <circle cx="98" cy="100" r="15" fill="#DF9C41" stroke="#3B281E" stroke-width="2.5"/>
+  <circle cx="126" cy="94" r="16" fill="#EAA84B" stroke="#3B281E" stroke-width="2.5"/>
+  <circle cx="144" cy="110" r="14" fill="#D58F36" stroke="#3B281E" stroke-width="2.5"/>
+  <circle cx="112" cy="116" r="15" fill="#E5A246" stroke="#3B281E" stroke-width="2.5"/>
+  <circle cx="94" cy="114" r="12" fill="#CE8932" stroke="#3B281E" stroke-width="2.5"/>
+</svg>

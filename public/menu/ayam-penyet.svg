@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 180" fill="none">
+  <rect width="240" height="180" rx="16" fill="#F2E8D8"/>
+  <circle cx="120" cy="96" r="56" fill="#E3D0B5"/>
+  <ellipse cx="120" cy="108" rx="66" ry="36" fill="#FAF6F0" stroke="#3B281E" stroke-width="3"/>
+  <!-- Rice scoop -->
+  <circle cx="96" cy="102" r="22" fill="#FFFFFF" stroke="#3B281E" stroke-width="2.5"/>
+  <!-- Ayam Penyet + Sambal -->
+  <ellipse cx="136" cy="106" rx="26" ry="16" transform="rotate(-12 136 106)" fill="#B56D2E" stroke="#3B281E" stroke-width="2.5"/>
+  <circle cx="130" cy="96" r="9" fill="#B83A2D" stroke="#3B281E" stroke-width="2"/>
+  <circle cx="80" cy="120" r="9" fill="#2E6F40" stroke="#3B281E" stroke-width="2"/>
+</svg>

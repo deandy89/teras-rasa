@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 180" fill="none">
+  <rect width="240" height="180" rx="16" fill="#EFE4D4"/>
+  <circle cx="120" cy="94" r="54" fill="#DFCDB4"/>
+  <!-- Tall Glass Iced Coffee -->
+  <path d="M88 42h64l-8 104c-1 6-11 10-24 10s-23-4-24-10L88 42z" fill="#FAF6F0" stroke="#3B281E" stroke-width="3"/>
+  <!-- Palm Sugar Layer -->
+  <path d="M95 124h50l-2 21c-1 4-9 7-23 7s-22-3-23-7l-2-21z" fill="#5B3721"/>
+  <!-- Milk + Espresso Swirl -->
+  <path d="M91 74h58l-4 50H95L91 74z" fill="#D5B288"/>
+  <path d="M90 58h60l-1 18H91L90 58z" fill="#7D4E2D"/>
+  <!-- Ice cubes -->
+  <rect x="98" y="48" width="18" height="16" rx="4" transform="rotate(-10 98 48)" fill="#FFFDF9" opacity="0.82" stroke="#B0894C" stroke-width="1.5"/>
+  <rect x="122" y="50" width="18" height="16" rx="4" transform="rotate(12 122 50)" fill="#FFFDF9" opacity="0.82" stroke="#B0894C" stroke-width="1.5"/>
+  <ellipse cx="120" cy="42" rx="32" ry="7" fill="#9A663F" stroke="#3B281E" stroke-width="2.5"/>
+</svg>
