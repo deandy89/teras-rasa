@@ -7,7 +7,7 @@ export function calculateMdrFee(grossAmount: number): number {
 }
 
 /**
- * Generates an EMVCo-style locked exact-amount dynamic QRIS payload.
+ * Generates an EMVCo-style locked exact-amount dynamic QRIS payload for local sandbox testing.
  */
 export function buildDynamicQrisString(params: {
   orderNumber: string;
@@ -34,14 +34,12 @@ export function buildDynamicQrisString(params: {
 export function getWebhookSecret(): string {
   return (
     process.env.QRIS_WEBHOOK_SECRET ||
-    process.env.MIDTRANS_SERVER_KEY ||
     "teras-rasa-heritage-webhook-secret-2026"
   );
 }
 
 /**
- * Midtrans-compatible SHA-512 signature:
- * SHA512(order_id + status_code + gross_amount + server_key)
+ * Local simulator SHA-512 signature helper (used when QRIS_PROVIDER=LOCAL_SIMULATOR).
  */
 export function computeMidtransSha512(params: {
   orderId: string;
@@ -56,38 +54,80 @@ export function computeMidtransSha512(params: {
     .digest("hex");
 }
 
-export function verifyWebhookSignature(params: {
+/**
+ * iPaymu API v2 Outbound Request Signature:
+ * StringToSign = METHOD + ":" + VA + ":" + SHA256(jsonBody).toLowerCase() + ":" + API_KEY
+ * Signature = HMAC-SHA256(StringToSign, API_KEY).hex()
+ */
+export function computeIpaymuSignature(params: {
+  method: string;
+  va: string;
+  apiKey: string;
+  jsonBody: string;
+}): string {
+  const bodyHash = crypto
+    .createHash("sha256")
+    .update(params.jsonBody)
+    .digest("hex")
+    .toLowerCase();
+  const stringToSign = `${params.method.toUpperCase()}:${params.va}:${bodyHash}:${params.apiKey}`;
+  return crypto
+    .createHmac("sha256", params.apiKey)
+    .update(stringToSign)
+    .digest("hex");
+}
+
+/**
+ * Formats timestamp as YYYYMMDDHHmmss (14 digits) in Asia/Jakarta time for iPaymu API v2.
+ */
+export function formatIpaymuTimestamp(date = new Date()): string {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Jakarta",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+  }).formatToParts(date);
+
+  const map = new Map(parts.map((p) => [p.type, p.value]));
+  return `${map.get("year")}${map.get("month")}${map.get("day")}${map.get("hour")}${map.get("minute")}${map.get("second")}`;
+}
+
+/**
+ * Verifies iPaymu callback HMAC-SHA256 X-Signature header computed over raw body using VA as secret.
+ */
+export function verifyIpaymuCallbackSignature(params: {
+  rawBody: string;
+  headerSignature: string | null;
+  va: string;
+}): boolean {
+  if (!params.headerSignature || !params.va) return false;
+  const expected = crypto
+    .createHmac("sha256", params.va)
+    .update(params.rawBody)
+    .digest("hex");
+
+  const a = Buffer.from(params.headerSignature.trim().toLowerCase());
+  const b = Buffer.from(expected.toLowerCase());
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+export function verifyLocalSimulatorSignature(params: {
   orderId: string;
   statusCode: string;
   grossAmount: string;
   signatureKey?: string | null;
-  xCallbackToken?: string | null;
-}): { valid: boolean; provider: string } {
-  const xenditToken = process.env.XENDIT_CALLBACK_TOKEN;
-  if (params.xCallbackToken && xenditToken) {
-    const a = Buffer.from(params.xCallbackToken);
-    const b = Buffer.from(xenditToken);
-    if (a.length === b.length && crypto.timingSafeEqual(a, b)) {
-      return { valid: true, provider: "XENDIT" };
-    }
-    return { valid: false, provider: "XENDIT" };
-  }
-
-  if (params.signatureKey) {
-    const expected = computeMidtransSha512({
-      orderId: params.orderId,
-      statusCode: params.statusCode,
-      grossAmount: params.grossAmount,
-    });
-    const a = Buffer.from(params.signatureKey.toLowerCase());
-    const b = Buffer.from(expected.toLowerCase());
-    if (a.length === b.length && crypto.timingSafeEqual(a, b)) {
-      return {
-        valid: true,
-        provider: process.env.MIDTRANS_SERVER_KEY ? "MIDTRANS" : "LOCAL_SIMULATOR",
-      };
-    }
-  }
-
-  return { valid: false, provider: "UNKNOWN" };
+}): boolean {
+  if (!params.signatureKey) return false;
+  const expected = computeMidtransSha512({
+    orderId: params.orderId,
+    statusCode: params.statusCode,
+    grossAmount: params.grossAmount,
+  });
+  const a = Buffer.from(params.signatureKey.toLowerCase());
+  const b = Buffer.from(expected.toLowerCase());
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
 }

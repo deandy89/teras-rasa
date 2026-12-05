@@ -1,95 +1,169 @@
 import { NextResponse } from "next/server";
 import { processVerifiedQrisSettlement } from "@/lib/order-service";
-import { verifyWebhookSignature } from "@/lib/qris";
+import {
+  checkIpaymuTransaction,
+  isIpaymuConfigured,
+} from "@/lib/payment-gateway";
+import {
+  verifyIpaymuCallbackSignature,
+  verifyLocalSimulatorSignature,
+} from "@/lib/qris";
 
 export const dynamic = "force-dynamic";
 
+function parseWebhookPayload(
+  rawText: string,
+  contentType: string
+): Record<string, unknown> {
+  if (contentType.includes("application/x-www-form-urlencoded")) {
+    const params = new URLSearchParams(rawText);
+    const obj: Record<string, unknown> = {};
+    for (const [k, v] of params.entries()) {
+      obj[k] = v;
+    }
+    return obj;
+  }
+  return JSON.parse(rawText) as Record<string, unknown>;
+}
+
 export async function POST(req: Request) {
   try {
-    const rawBody = (await req.json()) as {
-      // Midtrans Core API fields
-      order_id?: string;
-      status_code?: string;
-      gross_amount?: string | number;
-      transaction_status?: string;
-      transaction_id?: string;
-      signature_key?: string;
-      // Xendit QR Codes 2022-07-31 / legacy fields
-      external_id?: string;
-      status?: string;
-      amount?: number;
-      data?: {
-        id?: string;
-        reference_id?: string;
-        amount?: number;
-        status?: string;
-      };
-    };
-
-    const orderNumber =
-      rawBody.order_id ||
-      rawBody.data?.reference_id ||
-      rawBody.external_id ||
-      "";
-    const statusCode = String(rawBody.status_code ?? "200");
-    const grossAmount = String(
-      rawBody.gross_amount ?? rawBody.data?.amount ?? rawBody.amount ?? ""
-    );
-    const xCallbackToken = req.headers.get("x-callback-token");
-
-    if (!orderNumber || !grossAmount) {
+    const rawText = await req.text();
+    if (!rawText.trim()) {
       return NextResponse.json(
-        { error: "Payload webhook QRIS tidak lengkap." },
+        { error: "Payload webhook kosong." },
         { status: 400 }
       );
     }
 
-    // Cryptographic signature verification (Midtrans SHA-512 or Xendit callback token)
-    const verification = verifyWebhookSignature({
-      orderId: orderNumber,
-      statusCode,
-      grossAmount,
-      signatureKey: rawBody.signature_key ?? null,
-      xCallbackToken,
-    });
+    const contentType = req.headers.get("content-type")?.toLowerCase() || "";
+    const rawBody = parseWebhookPayload(rawText, contentType);
 
-    if (!verification.valid) {
+    const orderNumber = String(
+      rawBody.reference_id || rawBody.ReferenceId || rawBody.order_id || ""
+    ).trim();
+    const trxId = rawBody.trx_id
+      ? String(rawBody.trx_id)
+      : rawBody.transaction_id
+        ? String(rawBody.transaction_id)
+        : null;
+    const rawAmount =
+      rawBody.total ??
+      rawBody.nominal ??
+      rawBody.amount ??
+      rawBody.gross_amount ??
+      "";
+    const statusCode = String(rawBody.status_code ?? "200");
+
+    if (!orderNumber) {
+      return NextResponse.json(
+        { error: "Payload webhook QRIS tidak menyertakan reference_id / order_id." },
+        { status: 400 }
+      );
+    }
+
+    // 1. Verify authenticity: iPaymu X-Signature HMAC-SHA256 / active Check Transaction, or Local Simulator SHA-512
+    const ipaymuHeaderSig =
+      req.headers.get("x-signature") || req.headers.get("signature");
+    const ipaymuVa = process.env.IPAYMU_VA?.trim() || "";
+
+    let provider = "UNKNOWN";
+    let isVerified = false;
+    let verifiedStatusFromApi: "SETTLED" | "EXPIRED" | "FAILED" | null = null;
+    let verifiedAmountFromApi: number | undefined;
+
+    if (isIpaymuConfigured()) {
+      if (
+        ipaymuHeaderSig &&
+        verifyIpaymuCallbackSignature({
+          rawBody: rawText,
+          headerSignature: ipaymuHeaderSig,
+          va: ipaymuVa,
+        })
+      ) {
+        isVerified = true;
+        provider = "IPAYMU";
+      } else if (trxId) {
+        // Active server-to-server inquiry against iPaymu /api/v2/transaction
+        const inquiry = await checkIpaymuTransaction(trxId);
+        if (
+          inquiry.verified &&
+          inquiry.status !== "PENDING" &&
+          (!inquiry.referenceId || inquiry.referenceId === orderNumber)
+        ) {
+          isVerified = true;
+          provider = "IPAYMU";
+          verifiedStatusFromApi = inquiry.status;
+          verifiedAmountFromApi = inquiry.amount;
+        }
+      }
+    }
+
+    // Local Simulator fallback (only active when real iPaymu credentials are NOT configured)
+    if (
+      !isVerified &&
+      !isIpaymuConfigured() &&
+      typeof rawBody.signature_key === "string" &&
+      String(rawAmount)
+    ) {
+      if (
+        verifyLocalSimulatorSignature({
+          orderId: orderNumber,
+          statusCode,
+          grossAmount: String(rawAmount),
+          signatureKey: rawBody.signature_key,
+        })
+      ) {
+        isVerified = true;
+        provider = "LOCAL_SIMULATOR";
+      }
+    }
+
+    if (!isVerified) {
       return NextResponse.json(
         {
           error:
-            "Signature key / callback token QRIS tidak valid. Ditolak demi keamanan zero-discrepancy.",
+            "Signature / verifikasi callback iPaymu tidak valid. Ditolak demi keamanan zero-discrepancy.",
         },
         { status: 401 }
       );
     }
 
-    const rawTxStatus = (
-      rawBody.transaction_status ||
-      rawBody.data?.status ||
-      rawBody.status ||
-      ""
+    const rawTxStatus = String(
+      rawBody.status || rawBody.transaction_status || ""
     ).toLowerCase();
 
     const normalizedStatus: "SETTLED" | "EXPIRED" | "FAILED" =
+      verifiedStatusFromApi ??
+      (rawTxStatus === "berhasil" ||
+      rawTxStatus === "completed" ||
       rawTxStatus === "settlement" ||
       rawTxStatus === "capture" ||
-      rawTxStatus === "succeeded" ||
       rawTxStatus === "paid" ||
       rawTxStatus === "settled" ||
-      rawTxStatus === "completed"
+      statusCode === "1"
         ? "SETTLED"
         : rawTxStatus === "expire" || rawTxStatus === "expired"
           ? "EXPIRED"
-          : "FAILED";
+          : "FAILED");
 
-    const parsedGross = Number(grossAmount);
+    const parsedGross =
+      verifiedAmountFromApi !== undefined
+        ? verifiedAmountFromApi
+        : rawAmount !== ""
+          ? Number(rawAmount)
+          : undefined;
+
     const result = await processVerifiedQrisSettlement({
       orderNumber,
-      gatewayRefId: rawBody.transaction_id || rawBody.data?.id || null,
-      provider: verification.provider,
-      grossAmount: Number.isFinite(parsedGross) ? parsedGross : undefined,
+      gatewayRefId: trxId,
+      provider,
+      grossAmount:
+        parsedGross !== undefined && Number.isFinite(parsedGross)
+          ? parsedGross
+          : undefined,
       status: normalizedStatus,
-      rawPayload: rawBody as Record<string, unknown>,
+      rawPayload: rawBody,
     });
 
     if (!result.found) {
@@ -102,7 +176,7 @@ export async function POST(req: Request) {
     if ("amountMismatch" in result && result.amountMismatch) {
       return NextResponse.json(
         {
-          error: `Nominal webhook (${result.receivedAmount}) tidak cocok dengan total tagihan order (${result.expectedAmount}).`,
+          error: `Nominal callback (${result.receivedAmount}) tidak cocok dengan total tagihan order (${result.expectedAmount}).`,
         },
         { status: 400 }
       );
@@ -113,7 +187,7 @@ export async function POST(req: Request) {
       idempotent: result.alreadyProcessed,
       orderNumber: result.order.orderNumber,
       paymentStatus: result.order.paymentStatus,
-      provider: verification.provider,
+      provider,
     });
   } catch (err) {
     return NextResponse.json(
@@ -121,7 +195,7 @@ export async function POST(req: Request) {
         error:
           err instanceof Error
             ? err.message
-            : "Kesalahan pemrosesan webhook QRIS.",
+            : "Kesalahan pemrosesan callback webhook iPaymu.",
       },
       { status: 500 }
     );

@@ -61,16 +61,16 @@ Didefinisikan pada `src/app/globals.css`:
   * **Mode Lokal / Standalone:** Jika `DATABASE_URL` kosong, otomatis menjalankan PostgreSQL tertanam **PGlite** di `.data/teras-rasa-pg` tanpa memerlukan Docker atau instalasi PostgreSQL terpisah.
   * **Mode Cloud (Supabase / Neon):** Mengisi `DATABASE_URL` otomatis beralih ke koneksi `pg.Pool` ber-SSL.
 * **Payment Gateway & Audit QRIS:** `src/lib/payment-gateway.ts`, `src/lib/qris.ts`, `src/app/api/webhooks/qris/route.ts`:
-  * Mendukung **Midtrans Core API** (`POST /v2/charge` tipe `qris`), **Xendit QR Codes** (`POST /qr_codes`), serta **Local Simulator** untuk pengujian lokal tanpa kunci merchant.
-  * Validasi tanda tangan kriptografis (`SHA-512` Midtrans / `x-callback-token` Xendit), validasi kecocokan nominal tagihan, proteksi *idempotency*, pemotongan stok bahan baku otomatis berbasis resep (`src/lib/inventory.ts`), dan pencatatan *append-only* pada `payment_audit_logs`.
+  * Mendukung **iPaymu API v2 Direct Payment QRIS** (`POST /api/v2/payment/direct` dengan `paymentMethod: "qris"`, `paymentChannel: "qris"`), verifikasi *callback* `X-Signature` HMAC-SHA256 maupun verifikasi *server-to-server* ke `/api/v2/transaction`, serta **Local Simulator** untuk pengujian lokal tanpa kunci merchant.
+  * Validasi kecocokan nominal tagihan (`WEBHOOK_AMOUNT_MISMATCH`), proteksi *idempotency*, pemotongan stok bahan baku otomatis berbasis resep (`src/lib/inventory.ts`), dan pencatatan *append-only* pada `payment_audit_logs`.
 
 ### B. Alur Data End-to-End (Mermaid)
 
 ```mermaid
 flowchart LR
-  C["Customer QR (/order/meja-12)"] -->|QRIS Dinamis| GW["Payment Gateway (Midtrans / Xendit)"]
+  C["Customer QR (/order/meja-12)"] -->|QRIS Dinamis| GW["iPaymu API v2 (QRIS)"]
   C -->|Bayar di Kasir| POS["POS Kasir (/pos)"]
-  GW -->|Webhook SHA-512| WH["/api/webhooks/qris"]
+  GW -->|Callback / Inquiry| WH["/api/webhooks/qris"]
   POS -->|Tunai / Debit / Offline Sync| DB[("PostgreSQL + Drizzle")]
   WH -->|Idempotent Settle + Audit + Deduct Stok| DB
   DB -->|Broadcast SSE /api/events| KDS["KDS Dapur & Barista (/kds)"]
@@ -105,13 +105,12 @@ Repository dirancang dengan 3 lingkungan terpisah:
 ### B. Daftar Kunci `.env` & GitHub Secrets
 Salin `.env.example` ke `.env` untuk lokal, atau pasang pada **Vercel Environment Variables** (Preview untuk `staging`, Production untuk `main`):
 
-* `DATABASE_URL` — Connection string PostgreSQL dari **Supabase** atau **Neon** (kosongkan di lokal untuk *PGlite*).
-* `QRIS_PROVIDER` — `MIDTRANS`, `XENDIT`, atau `LOCAL_SIMULATOR`.
-* `QRIS_ENV` — `sandbox` (Testing) atau `production` (Live).
-* `MIDTRANS_SERVER_KEY` & `MIDTRANS_CLIENT_KEY` — Kredensial dari Midtrans Dashboard.
-* `XENDIT_SECRET_KEY` & `XENDIT_CALLBACK_TOKEN` — Kredensial dari Xendit Dashboard.
-* `QRIS_WEBHOOK_SECRET` & `AUTH_SESSION_SECRET` — String acak rahasia untuk verifikasi webhook dan penandatanganan sesi `HttpOnly`.
-* `NEXT_PUBLIC_APP_URL` — Domain publik aktif (misal `https://terasrasa.vercel.app`) agar URL webhook `/api/webhooks/qris` dan QR meja mengarah ke domain yang benar.
+* `DATABASE_URL` — Connection string PostgreSQL dari **Neon** atau **Supabase** (kosongkan di lokal untuk *PGlite*).
+* `QRIS_PROVIDER` — `IPAYMU` atau `LOCAL_SIMULATOR` (otomatis mendeteksi `IPAYMU` jika `IPAYMU_VA` dan `IPAYMU_API_KEY` diisi).
+* `QRIS_ENV` — `sandbox` (`https://sandbox.ipaymu.com`) atau `production` (`https://my.ipaymu.com`).
+* `IPAYMU_VA` & `IPAYMU_API_KEY` — Virtual Account & API Key dari Dashboard **iPaymu**.
+* `QRIS_WEBHOOK_SECRET` & `AUTH_SESSION_SECRET` — String acak rahasia untuk verifikasi simulator & penandatanganan sesi `HttpOnly`.
+* `NEXT_PUBLIC_APP_URL` — Domain publik aktif (misal `https://teras-rasa-phi.vercel.app`) agar `notifyUrl` iPaymu `/api/webhooks/qris` dan QR meja mengarah ke domain yang benar.
 
 Untuk mengaktifkan auto-deploy GitHub Actions ke Vercel, tambahkan pada **GitHub Repository Settings**:
 * **Secrets:** `VERCEL_TOKEN`, `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID`

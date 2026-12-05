@@ -1,23 +1,29 @@
-import { buildDynamicQrisString } from "@/lib/qris";
+import {
+  buildDynamicQrisString,
+  computeIpaymuSignature,
+  formatIpaymuTimestamp,
+} from "@/lib/qris";
 
-export type QrisProviderType = "MIDTRANS" | "XENDIT" | "LOCAL_SIMULATOR";
+export type QrisProviderType = "IPAYMU" | "LOCAL_SIMULATOR";
 export type QrisEnvType = "sandbox" | "production";
+
+export function isIpaymuConfigured(): boolean {
+  return Boolean(
+    process.env.IPAYMU_VA?.trim() && process.env.IPAYMU_API_KEY?.trim()
+  );
+}
 
 export function resolveActiveQrisProvider(): QrisProviderType {
   const explicit = process.env.QRIS_PROVIDER?.trim().toUpperCase();
-  if (explicit === "MIDTRANS" && process.env.MIDTRANS_SERVER_KEY?.trim()) {
-    return "MIDTRANS";
-  }
-  if (explicit === "XENDIT" && process.env.XENDIT_SECRET_KEY?.trim()) {
-    return "XENDIT";
+  if (explicit === "IPAYMU" && isIpaymuConfigured()) {
+    return "IPAYMU";
   }
   if (explicit === "LOCAL_SIMULATOR") {
     return "LOCAL_SIMULATOR";
   }
 
-  // Auto-detect when keys are provided in .env
-  if (process.env.MIDTRANS_SERVER_KEY?.trim()) return "MIDTRANS";
-  if (process.env.XENDIT_SECRET_KEY?.trim()) return "XENDIT";
+  // Auto-detect when iPaymu VA & API Key are configured
+  if (isIpaymuConfigured()) return "IPAYMU";
   return "LOCAL_SIMULATOR";
 }
 
@@ -25,6 +31,12 @@ export function resolveQrisEnv(): QrisEnvType {
   return process.env.QRIS_ENV?.trim().toLowerCase() === "production"
     ? "production"
     : "sandbox";
+}
+
+export function getIpaymuBaseUrl(): string {
+  return resolveQrisEnv() === "production"
+    ? "https://my.ipaymu.com"
+    : "https://sandbox.ipaymu.com";
 }
 
 export interface DynamicQrisChargeResult {
@@ -36,8 +48,9 @@ export interface DynamicQrisChargeResult {
 }
 
 /**
- * Creates a locked exact-amount dynamic QRIS charge against Midtrans Core API, Xendit QR Codes,
- * or falls back cleanly to LOCAL_SIMULATOR when gateway credentials are not yet configured.
+ * Creates a locked exact-amount dynamic QRIS charge against iPaymu API v2 Direct Payment
+ * (POST /api/v2/payment/direct with paymentMethod: "qris", paymentChannel: "qris"),
+ * or falls back cleanly to LOCAL_SIMULATOR when iPaymu credentials are not yet set.
  */
 export async function createDynamicQrisCharge(params: {
   orderNumber: string;
@@ -46,119 +59,93 @@ export async function createDynamicQrisCharge(params: {
   customerName?: string | null;
 }): Promise<DynamicQrisChargeResult> {
   const provider = resolveActiveQrisProvider();
-  const env = resolveQrisEnv();
   const expiresAt = new Date(Date.now() + 15 * 60_000);
 
-  if (provider === "MIDTRANS") {
-    const serverKey = process.env.MIDTRANS_SERVER_KEY!.trim();
-    const baseUrl =
-      env === "production"
-        ? "https://api.midtrans.com/v2/charge"
-        : "https://api.sandbox.midtrans.com/v2/charge";
+  if (provider === "IPAYMU") {
+    const va = process.env.IPAYMU_VA!.trim();
+    const apiKey = process.env.IPAYMU_API_KEY!.trim();
+    const baseUrl = getIpaymuBaseUrl();
+    const appBase =
+      process.env.NEXT_PUBLIC_APP_URL?.trim() || "https://teras-rasa-phi.vercel.app";
+    const notifyUrl = `${appBase.replace(/\/$/, "")}/api/webhooks/qris`;
 
-    const auth = Buffer.from(`${serverKey}:`).toString("base64");
-    const appUrl = process.env.NEXT_PUBLIC_APP_URL?.trim();
-    const headers: Record<string, string> = {
-      Accept: "application/json",
-      "Content-Type": "application/json",
-      Authorization: `Basic ${auth}`,
+    const payload = {
+      name: params.customerName?.trim() || `Tamu ${params.tableNumber}`,
+      phone: "081200000000",
+      email: "tamu@terasrasa.id",
+      amount: params.totalAmount,
+      notifyUrl,
+      referenceId: params.orderNumber,
+      paymentMethod: "qris",
+      paymentChannel: "qris",
+      comments: `TERAS RASA - ${params.tableNumber} (${params.orderNumber})`,
     };
-    if (appUrl && appUrl.startsWith("https://")) {
-      headers["X-Override-Notification"] = `${appUrl.replace(/\/$/, "")}/api/webhooks/qris`;
-    }
 
-    const res = await fetch(baseUrl, {
+    const jsonBody = JSON.stringify(payload);
+    const timestamp = formatIpaymuTimestamp();
+    const signature = computeIpaymuSignature({
       method: "POST",
-      headers,
-      body: JSON.stringify({
-        payment_type: "qris",
-        transaction_details: {
-          order_id: params.orderNumber,
-          gross_amount: params.totalAmount,
-        },
-        qris: {
-          acquirer: "gopay",
-        },
-        custom_expiry: {
-          expiry_duration: 15,
-          unit: "minute",
-        },
-        customer_details: {
-          first_name: params.customerName?.trim() || params.tableNumber,
-        },
-      }),
+      va,
+      apiKey,
+      jsonBody,
     });
 
-    const data = (await res.json()) as {
-      status_code?: string;
-      status_message?: string;
-      transaction_id?: string;
-      qr_string?: string;
-      actions?: Array<{ name: string; url: string }>;
-    };
-
-    if (!res.ok || (data.status_code && !data.status_code.startsWith("2"))) {
-      throw new Error(
-        data.status_message || "Midtrans Core API gagal membuat QRIS dinamis."
-      );
-    }
-
-    const qrActionUrl = data.actions?.find((a) => a.name === "generate-qr-code")?.url;
-    const qrisString = data.qr_string || qrActionUrl;
-    if (!qrisString) {
-      throw new Error("Respons Midtrans tidak menyertakan qr_string.");
-    }
-
-    return {
-      provider: "MIDTRANS",
-      gatewayRefId: data.transaction_id || `MID-${params.orderNumber}`,
-      qrisString,
-      expiresAt,
-      rawResponse: data as unknown as Record<string, unknown>,
-    };
-  }
-
-  if (provider === "XENDIT") {
-    const secretKey = process.env.XENDIT_SECRET_KEY!.trim();
-    const auth = Buffer.from(`${secretKey}:`).toString("base64");
-
-    const res = await fetch("https://api.xendit.co/qr_codes", {
+    const res = await fetch(`${baseUrl}/api/v2/payment/direct`, {
       method: "POST",
       headers: {
-        Authorization: `Basic ${auth}`,
         "Content-Type": "application/json",
-        "api-version": "2022-07-31",
+        Accept: "application/json",
+        va,
+        signature,
+        timestamp,
       },
-      body: JSON.stringify({
-        reference_id: params.orderNumber,
-        type: "DYNAMIC",
-        currency: "IDR",
-        amount: params.totalAmount,
-        expires_at: expiresAt.toISOString(),
-        metadata: {
-          table: params.tableNumber,
-        },
-      }),
+      body: jsonBody,
     });
 
-    const data = (await res.json()) as {
-      id?: string;
-      qr_string?: string;
-      message?: string;
+    const json = (await res.json()) as {
+      Status?: number;
+      Success?: boolean;
+      Message?: string;
+      Data?: {
+        TransactionId?: number | string;
+        ReferenceId?: string;
+        QrString?: string;
+        PaymentNo?: string;
+        QrImage?: string;
+        QrTemplate?: string;
+        Url?: string;
+        Expired?: string;
+      };
     };
 
-    if (!res.ok || !data.qr_string) {
+    if (!res.ok || json.Success === false || (json.Status && json.Status !== 200)) {
       throw new Error(
-        data.message || "Xendit API gagal membuat QRIS dinamis."
+        json.Message || "iPaymu API v2 gagal membuat QRIS dinamis."
       );
     }
 
+    const qrisString =
+      json.Data?.QrString ||
+      json.Data?.PaymentNo ||
+      json.Data?.QrImage ||
+      json.Data?.QrTemplate;
+
+    if (!qrisString) {
+      throw new Error(
+        "Respons iPaymu tidak menyertakan QrString, PaymentNo, maupun QrImage."
+      );
+    }
+
+    const trxId = json.Data?.TransactionId
+      ? String(json.Data.TransactionId)
+      : `IPAYMU-${params.orderNumber}`;
+
     return {
-      provider: "XENDIT",
-      gatewayRefId: data.id || `XND-${params.orderNumber}`,
-      qrisString: data.qr_string,
+      provider: "IPAYMU",
+      gatewayRefId: trxId,
+      qrisString,
       expiresAt,
-      rawResponse: data as unknown as Record<string, unknown>,
+      rawResponse: json as unknown as Record<string, unknown>,
     };
   }
 
@@ -176,5 +163,96 @@ export async function createDynamicQrisCharge(params: {
     gatewayRefId,
     qrisString,
     expiresAt,
+  };
+}
+
+/**
+ * Active server-to-server inquiry against iPaymu Check Transaction API v2 (POST /api/v2/transaction)
+ * to independently confirm transaction status & amount when verifying callbacks.
+ */
+export async function checkIpaymuTransaction(transactionId: string): Promise<{
+  verified: boolean;
+  status: "SETTLED" | "EXPIRED" | "FAILED" | "PENDING";
+  amount?: number;
+  referenceId?: string;
+  raw?: Record<string, unknown>;
+}> {
+  if (!isIpaymuConfigured()) {
+    return { verified: false, status: "FAILED" };
+  }
+
+  const va = process.env.IPAYMU_VA!.trim();
+  const apiKey = process.env.IPAYMU_API_KEY!.trim();
+  const baseUrl = getIpaymuBaseUrl();
+
+  const numericId = Number(transactionId);
+  const payload = {
+    transactionId: Number.isFinite(numericId) ? numericId : transactionId,
+  };
+  const jsonBody = JSON.stringify(payload);
+  const timestamp = formatIpaymuTimestamp();
+  const signature = computeIpaymuSignature({
+    method: "POST",
+    va,
+    apiKey,
+    jsonBody,
+  });
+
+  const res = await fetch(`${baseUrl}/api/v2/transaction`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "application/json",
+      va,
+      signature,
+      timestamp,
+    },
+    body: jsonBody,
+  });
+
+  if (!res.ok) {
+    return { verified: false, status: "FAILED" };
+  }
+
+  const json = (await res.json()) as {
+    Status?: number;
+    Success?: boolean;
+    Data?: {
+      TransactionId?: number | string;
+      ReferenceId?: string;
+      Status?: number;
+      StatusDesc?: string;
+      Amount?: number;
+      PaidStatus?: string;
+    };
+  };
+
+  if (!json.Success || !json.Data) {
+    return { verified: false, status: "FAILED" };
+  }
+
+  const d = json.Data;
+  const statusDesc = (d.StatusDesc || d.PaidStatus || "").toLowerCase();
+  const isSettled =
+    d.Status === 1 ||
+    statusDesc === "berhasil" ||
+    statusDesc === "completed" ||
+    statusDesc === "paid" ||
+    statusDesc === "settled";
+  const isExpired = d.Status === 6 || statusDesc.includes("expired");
+  const isPending = d.Status === 0 || statusDesc.includes("pending");
+
+  return {
+    verified: true,
+    status: isSettled
+      ? "SETTLED"
+      : isExpired
+        ? "EXPIRED"
+        : isPending
+          ? "PENDING"
+          : "FAILED",
+    amount: typeof d.Amount === "number" ? d.Amount : undefined,
+    referenceId: d.ReferenceId,
+    raw: json as unknown as Record<string, unknown>,
   };
 }

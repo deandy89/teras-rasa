@@ -1168,8 +1168,10 @@ export function AdminClient({
                           Konfigurasi Payment Gateway &amp; Database (Owner)
                         </h4>
                         <p className="text-xs text-[#6C5547]">
-                          Salin URL Webhook ini ke dashboard Midtrans / Xendit
-                          setelah mengisi kunci di <code>.env</code>.
+                          Salin URL Callback (`notifyUrl`) ini ke dashboard{" "}
+                          <strong>iPaymu</strong> setelah mengisi{" "}
+                          <code>IPAYMU_VA</code> &amp;{" "}
+                          <code>IPAYMU_API_KEY</code>.
                         </p>
                       </div>
                       <span className="rounded-full bg-[#3B281E] px-3 py-1 text-xs font-bold text-[#FAF6F0]">

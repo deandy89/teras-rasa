@@ -205,8 +205,8 @@ export function QrisCheckoutModal({
               </div>
             ) : (
               <div className="mt-4 rounded-xl border border-[#2E6F40]/30 bg-[#2E6F40]/10 p-3 text-center text-xs font-medium text-[#2E6F40]">
-                Pindai QRIS di atas dengan aplikasi pembayaran atau Simulator
-                Sandbox Gateway resmi Anda.
+                Pindai QRIS di atas via aplikasi e-wallet / m-banking atau
+                Simulator Sandbox <strong>iPaymu</strong>.
               </div>
             )}
           </>

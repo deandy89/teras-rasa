@@ -31,5 +31,5 @@ npm run test:e2e
 
 ### Alur GitHub Deployment (3 Environment)
 * **`develop` (Developing):** Pengembangan harian — memicu CI check (`typecheck`, `lint`, `build`, `test:e2e`).
-* **`staging` (Testing / QA):** Pengujian dengan database staging & **Midtrans/Xendit Sandbox** — memicu CI + *Deploy Staging* (`.github/workflows/deploy-staging.yml`).
+* **`staging` (Testing / QA):** Pengujian dengan database staging & **iPaymu Sandbox** — memicu CI + *Deploy Staging* (`.github/workflows/deploy-staging.yml`).
 * **`main` (Production):** Rilis resmi kafe — memicu CI gate + *Deploy Production* (`.github/workflows/deploy-production.yml`).

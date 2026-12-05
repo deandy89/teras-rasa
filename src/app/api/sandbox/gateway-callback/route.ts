@@ -4,21 +4,25 @@ import { getDb } from "@/db";
 import { ensureDbReady } from "@/db/bootstrap";
 import { orders, payments } from "@/db/schema";
 import { processVerifiedQrisSettlement } from "@/lib/order-service";
-import { computeMidtransSha512, verifyWebhookSignature } from "@/lib/qris";
+import { isIpaymuConfigured } from "@/lib/payment-gateway";
+import {
+  computeMidtransSha512,
+  verifyLocalSimulatorSignature,
+} from "@/lib/qris";
 
 export const dynamic = "force-dynamic";
 
 /**
  * Local Sandbox Payment Gateway Simulator.
- * Only active when real production Midtrans/Xendit keys are NOT configured.
- * Generates a real SHA-512 signed webhook payload and executes the cryptographic verifier.
+ * Only active when real iPaymu VA & API Key are NOT configured.
+ * Generates a signed SHA-512 webhook payload and executes the verifier.
  */
 export async function POST(req: Request) {
-  if (process.env.MIDTRANS_SERVER_KEY || process.env.XENDIT_CALLBACK_TOKEN) {
+  if (isIpaymuConfigured()) {
     return NextResponse.json(
       {
         error:
-          "Simulator gateway dinonaktifkan pada lingkungan produksi dengan kunci gateway aktif.",
+          "Simulator gateway dinonaktifkan saat kredensial iPaymu aktif. Selesaikan pembayaran melalui iPaymu Sandbox/Live.",
       },
       { status: 403 }
     );
@@ -77,18 +81,18 @@ export async function POST(req: Request) {
       transaction_id:
         payment?.gatewayRefId ?? `SIM-QRIS-${order.orderNumber}-${Date.now()}`,
       payment_type: "qris",
-      issuer: body.issuer ?? "GoPay / QRIS Nasional",
+      issuer: body.issuer ?? "QRIS Local Simulator",
       signature_key: signatureKey,
     };
 
-    const verified = verifyWebhookSignature({
+    const valid = verifyLocalSimulatorSignature({
       orderId: simulatedWebhookPayload.order_id,
       statusCode: simulatedWebhookPayload.status_code,
       grossAmount: simulatedWebhookPayload.gross_amount,
       signatureKey: simulatedWebhookPayload.signature_key,
     });
 
-    if (!verified.valid) {
+    if (!valid) {
       return NextResponse.json(
         { error: "Verifikasi signature internal gagal." },
         { status: 500 }
@@ -98,7 +102,8 @@ export async function POST(req: Request) {
     const result = await processVerifiedQrisSettlement({
       orderNumber: order.orderNumber,
       gatewayRefId: simulatedWebhookPayload.transaction_id,
-      provider: verified.provider,
+      provider: "LOCAL_SIMULATOR",
+      grossAmount: order.totalAmount,
       status: body.outcome === "expire" ? "EXPIRED" : "SETTLED",
       rawPayload: simulatedWebhookPayload,
     });

@@ -99,7 +99,7 @@ export const payments = pgTable("payments", {
     .notNull()
     .references(() => orders.id, { onDelete: "cascade" }),
   paymentMethod: varchar("payment_method", { length: 20 }).notNull(), // 'CASH' | 'QRIS' | 'DEBIT'
-  gatewayProvider: varchar("gateway_provider", { length: 30 }), // 'MIDTRANS' | 'XENDIT' | 'LOCAL_SIMULATOR' | 'MANUAL'
+  gatewayProvider: varchar("gateway_provider", { length: 30 }), // 'IPAYMU' | 'LOCAL_SIMULATOR' | 'MANUAL'
   gatewayRefId: varchar("gateway_ref_id", { length: 100 }).unique(),
   qrisString: text("qris_string"),
   grossAmount: integer("gross_amount").notNull(),

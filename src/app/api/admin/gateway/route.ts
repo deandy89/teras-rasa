@@ -23,10 +23,8 @@ export async function GET(req: Request) {
     databaseMode: isExternalPostgres() ? "EXTERNAL_POSTGRES" : "EMBEDDED_PGLITE",
     keysStatus: {
       DATABASE_URL: Boolean(process.env.DATABASE_URL?.trim()),
-      MIDTRANS_SERVER_KEY: Boolean(process.env.MIDTRANS_SERVER_KEY?.trim()),
-      MIDTRANS_CLIENT_KEY: Boolean(process.env.MIDTRANS_CLIENT_KEY?.trim()),
-      XENDIT_SECRET_KEY: Boolean(process.env.XENDIT_SECRET_KEY?.trim()),
-      XENDIT_CALLBACK_TOKEN: Boolean(process.env.XENDIT_CALLBACK_TOKEN?.trim()),
+      IPAYMU_VA: Boolean(process.env.IPAYMU_VA?.trim()),
+      IPAYMU_API_KEY: Boolean(process.env.IPAYMU_API_KEY?.trim()),
       QRIS_WEBHOOK_SECRET: Boolean(process.env.QRIS_WEBHOOK_SECRET?.trim()),
       AUTH_SESSION_SECRET: Boolean(process.env.AUTH_SESSION_SECRET?.trim()),
     },
