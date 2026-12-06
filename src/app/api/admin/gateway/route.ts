@@ -20,6 +20,7 @@ export async function GET(req: Request) {
     qrisProvider: resolveActiveQrisProvider(),
     qrisEnv: resolveQrisEnv(),
     webhookEndpoint: `${appBase.replace(/\/$/, "")}/api/webhooks/qris`,
+    qrisSignalEndpoint: `${appBase.replace(/\/$/, "")}/api/payments/qris-signal`,
     databaseMode: isExternalPostgres() ? "EXTERNAL_POSTGRES" : "EMBEDDED_PGLITE",
     keysStatus: {
       DATABASE_URL: Boolean(process.env.DATABASE_URL?.trim()),

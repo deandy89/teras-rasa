@@ -8,6 +8,8 @@ import {
   BarChart3,
   BookOpen,
   Calendar,
+  Check,
+  Copy,
   Download,
   ExternalLink,
   Home,
@@ -16,7 +18,9 @@ import {
   Plus,
   QrCode,
   Receipt,
+  RefreshCw,
   ShieldCheck,
+  Smartphone,
   TrendingDown,
   TrendingUp,
   UserCog,
@@ -237,21 +241,63 @@ export function AdminClient({
     qrisProvider: string;
     qrisEnv: string;
     webhookEndpoint: string;
+    qrisSignalEndpoint?: string;
     databaseMode: string;
     keysStatus: Record<string, boolean>;
   } | null>(null);
+  const [listenerDevices, setListenerDevices] = useState<
+    Array<{
+      id: string;
+      deviceId: string;
+      deviceName: string | null;
+      merchantCode: string | null;
+      isActive: boolean;
+      lastSeenAt: string | null;
+      createdAt: string;
+      secretPreview: string;
+    }>
+  >([]);
+  const [listenerSignals, setListenerSignals] = useState<
+    Array<{
+      id: string;
+      notificationHash: string;
+      deviceId: string;
+      gatewayRefId: string | null;
+      sourcePackage: string;
+      sourceAppName: string | null;
+      parsedAmount: number;
+      orderId: string | null;
+      paymentId: string | null;
+      matchStatus: string;
+      createdAt: string;
+    }>
+  >([]);
+  const [newDeviceForm, setNewDeviceForm] = useState({
+    deviceId: "",
+    deviceName: "",
+    merchantCode: "",
+    secretKey: "",
+  });
+  const [revealedDeviceSecret, setRevealedDeviceSecret] = useState<{
+    deviceId: string;
+    secretKey: string;
+  } | null>(null);
+  const [listenerFeedback, setListenerFeedback] = useState<string | null>(null);
+  const [copiedSecret, setCopiedSecret] = useState(false);
 
   const loadAll = useCallback(async () => {
     const dashUrl = dateFilter
       ? `/api/admin/dashboard?date=${encodeURIComponent(dateFilter)}`
       : "/api/admin/dashboard";
-    const [dashRes, menuRes, invRes, tblRes, gwRes] = await Promise.all([
-      fetch(dashUrl),
-      fetch("/api/menu"),
-      fetch("/api/inventory"),
-      fetch("/api/tables"),
-      isOwner ? fetch("/api/admin/gateway") : Promise.resolve(null),
-    ]);
+    const [dashRes, menuRes, invRes, tblRes, gwRes, listenerRes] =
+      await Promise.all([
+        fetch(dashUrl),
+        fetch("/api/menu"),
+        fetch("/api/inventory"),
+        fetch("/api/tables"),
+        isOwner ? fetch("/api/admin/gateway") : Promise.resolve(null),
+        isOwner ? fetch("/api/admin/listener-devices") : Promise.resolve(null),
+      ]);
 
     if (dashRes.ok) setDashboard(await dashRes.json());
     if (menuRes.ok) {
@@ -270,6 +316,11 @@ export function AdminClient({
     }
     if (gwRes && gwRes.ok) {
       setGatewayConfig(await gwRes.json());
+    }
+    if (listenerRes && listenerRes.ok) {
+      const ld = await listenerRes.json();
+      setListenerDevices(ld.devices ?? []);
+      setListenerSignals(ld.signals ?? []);
     }
   }, [dateFilter, isOwner]);
 
@@ -479,6 +530,80 @@ export function AdminClient({
     await fetch("/api/auth/logout", { method: "POST" });
     router.push(`/gate?role=${staffSession.role}&next=/admin`);
     router.refresh();
+  };
+
+  const registerListenerDevice = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isOwner || !newDeviceForm.deviceId.trim()) return;
+    setListenerFeedback(null);
+    const res = await fetch("/api/admin/listener-devices", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        deviceId: newDeviceForm.deviceId.trim(),
+        deviceName: newDeviceForm.deviceName.trim() || undefined,
+        merchantCode: newDeviceForm.merchantCode.trim() || undefined,
+        secretKey: newDeviceForm.secretKey.trim() || undefined,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      setListenerFeedback(data.error ?? "Gagal mendaftarkan perangkat");
+      return;
+    }
+    setRevealedDeviceSecret({
+      deviceId: data.device.deviceId,
+      secretKey: data.device.secretKey,
+    });
+    setNewDeviceForm({
+      deviceId: "",
+      deviceName: "",
+      merchantCode: "",
+      secretKey: "",
+    });
+    setListenerFeedback(
+      `Perangkat ${data.device.deviceId} aktif. Segera salin Secret Key di bawah.`
+    );
+    await loadAll();
+  };
+
+  const toggleListenerDevice = async (deviceId: string, nextActive: boolean) => {
+    if (!isOwner) return;
+    const res = await fetch("/api/admin/listener-devices", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ deviceId, isActive: nextActive }),
+    });
+    if (res.ok) {
+      await loadAll();
+    }
+  };
+
+  const rotateListenerSecret = async (deviceId: string) => {
+    if (!isOwner) return;
+    const res = await fetch("/api/admin/listener-devices", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ deviceId, rotateSecret: true }),
+    });
+    const data = await res.json();
+    if (res.ok && data.device?.secretKey) {
+      setRevealedDeviceSecret({
+        deviceId: data.device.deviceId,
+        secretKey: data.device.secretKey,
+      });
+      setListenerFeedback(
+        `Secret Key baru untuk ${deviceId} berhasil dibuat.`
+      );
+      await loadAll();
+    }
+  };
+
+  const copySecretValue = async (secretKey: string) => {
+    if (typeof navigator === "undefined" || !navigator.clipboard) return;
+    await navigator.clipboard.writeText(secretKey);
+    setCopiedSecret(true);
+    setTimeout(() => setCopiedSecret(false), 1800);
   };
 
   const handleVoidOrder = async (orderId: string, orderNumber: string) => {
@@ -1216,6 +1341,270 @@ export function AdminClient({
                     </div>
                   </div>
                 ) : null}
+
+                {/* Owner-only Android QRIS Listener Bridge Devices & Logs */}
+                <div className="card-heritage space-y-4 p-5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Smartphone className="h-5 w-5 text-[#936F37]" />
+                      <div>
+                        <h4 className="font-editorial text-xl font-bold">
+                          Android QRIS Listener Bridge (Owner)
+                        </h4>
+                        <p className="text-xs text-[#6C5547]">
+                          Daftarkan perangkat HP Android penerima notifikasi QRIS dan pantau sinyal masuk real-time.
+                        </p>
+                      </div>
+                    </div>
+                    <span className="rounded-full bg-[#3B281E] px-3 py-1 text-xs font-bold text-[#FAF6F0]">
+                      {listenerDevices.filter((d) => d.isActive).length} Device Aktif
+                    </span>
+                  </div>
+
+                  <div className="rounded-xl border border-[#E5D9C7] bg-[#F5EFE6] p-3 text-xs">
+                    <div className="font-semibold text-[#6C5547]">
+                      Endpoint Receiver Sinyal (POST JSON + HMAC-SHA256):
+                    </div>
+                    <code className="mt-0.5 block font-mono text-xs font-bold text-[#3B281E]">
+                      {gatewayConfig?.qrisSignalEndpoint ??
+                        `${originUrl}/api/payments/qris-signal`}
+                    </code>
+                    <p className="mt-1 text-[11px] text-[#6C5547]">
+                      Header wajib: <code>X-Device-ID</code>, <code>X-Timestamp</code> (±300 detik), <code>X-Signature</code> (HMAC-SHA256 atas <code>{`\${timestamp}.\${rawBody}`}</code>).
+                    </p>
+                  </div>
+
+                  {revealedDeviceSecret ? (
+                    <div className="rounded-xl border border-[#2E6F40]/40 bg-[#2E6F40]/10 p-3 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-bold text-[#2E6F40]">
+                          Secret Key untuk {revealedDeviceSecret.deviceId} (simpan di aplikasi Android):
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            copySecretValue(revealedDeviceSecret.secretKey)
+                          }
+                          className="inline-flex items-center gap-1 rounded-lg bg-[#2E6F40] px-2.5 py-1 text-[11px] font-bold text-white"
+                        >
+                          {copiedSecret ? (
+                            <>
+                              <Check className="h-3.5 w-3.5" /> Tersalin
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="h-3.5 w-3.5" /> Salin Secret
+                            </>
+                          )}
+                        </button>
+                      </div>
+                      <code className="mt-1.5 block break-all rounded bg-white/80 px-2.5 py-1.5 font-mono text-xs text-[#3B281E]">
+                        {revealedDeviceSecret.secretKey}
+                      </code>
+                    </div>
+                  ) : null}
+
+                  {listenerFeedback ? (
+                    <p className="text-xs font-semibold text-[#936F37]">
+                      {listenerFeedback}
+                    </p>
+                  ) : null}
+
+                  <form
+                    onSubmit={registerListenerDevice}
+                    className="grid gap-2 sm:grid-cols-5"
+                  >
+                    <input
+                      type="text"
+                      required
+                      placeholder="Device ID (cth: hp-kasir-01)"
+                      value={newDeviceForm.deviceId}
+                      onChange={(e) =>
+                        setNewDeviceForm((prev) => ({
+                          ...prev,
+                          deviceId: e.target.value,
+                        }))
+                      }
+                      className="rounded-lg border border-[#D8CBB8] bg-white px-3 py-2 text-xs text-[#3B281E]"
+                    />
+                    <input
+                      type="text"
+                      placeholder="Nama HP (opsional)"
+                      value={newDeviceForm.deviceName}
+                      onChange={(e) =>
+                        setNewDeviceForm((prev) => ({
+                          ...prev,
+                          deviceName: e.target.value,
+                        }))
+                      }
+                      className="rounded-lg border border-[#D8CBB8] bg-white px-3 py-2 text-xs text-[#3B281E]"
+                    />
+                    <input
+                      type="text"
+                      placeholder="Merchant Code (opsional)"
+                      value={newDeviceForm.merchantCode}
+                      onChange={(e) =>
+                        setNewDeviceForm((prev) => ({
+                          ...prev,
+                          merchantCode: e.target.value,
+                        }))
+                      }
+                      className="rounded-lg border border-[#D8CBB8] bg-white px-3 py-2 text-xs text-[#3B281E]"
+                    />
+                    <input
+                      type="text"
+                      placeholder="Secret Key (kosong = auto)"
+                      value={newDeviceForm.secretKey}
+                      onChange={(e) =>
+                        setNewDeviceForm((prev) => ({
+                          ...prev,
+                          secretKey: e.target.value,
+                        }))
+                      }
+                      className="rounded-lg border border-[#D8CBB8] bg-white px-3 py-2 text-xs text-[#3B281E]"
+                    />
+                    <button
+                      type="submit"
+                      className="btn-brass inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-bold"
+                    >
+                      <Plus className="h-3.5 w-3.5" /> Tambah Device
+                    </button>
+                  </form>
+
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead>
+                        <tr className="border-b border-[#E5D9C7] bg-[#F5EFE6] text-[#6C5547]">
+                          <th className="px-3 py-2">Device ID</th>
+                          <th className="px-3 py-2">Nama</th>
+                          <th className="px-3 py-2">Secret</th>
+                          <th className="px-3 py-2">Terakhir Aktif</th>
+                          <th className="px-3 py-2">Status</th>
+                          <th className="px-3 py-2 text-right">Aksi</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#EFE4D4]">
+                        {listenerDevices.length === 0 ? (
+                          <tr>
+                            <td
+                              colSpan={6}
+                              className="px-3 py-3 text-center text-[#8C7A6B]"
+                            >
+                              Belum ada perangkat Android listener terdaftar.
+                            </td>
+                          </tr>
+                        ) : (
+                          listenerDevices.map((dev) => (
+                            <tr key={dev.id}>
+                              <td className="px-3 py-2 font-mono font-semibold text-[#3B281E]">
+                                {dev.deviceId}
+                              </td>
+                              <td className="px-3 py-2 text-[#6C5547]">
+                                {dev.deviceName ?? "-"}
+                              </td>
+                              <td className="px-3 py-2 font-mono text-[11px] text-[#6C5547]">
+                                {dev.secretPreview}
+                              </td>
+                              <td className="px-3 py-2 text-[11px] text-[#6C5547]">
+                                {dev.lastSeenAt
+                                  ? `${formatDateId(dev.lastSeenAt)} ${formatTimeShort(dev.lastSeenAt)}`
+                                  : "Belum pernah kirim sinyal"}
+                              </td>
+                              <td className="px-3 py-2">
+                                <span
+                                  className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                                    dev.isActive
+                                      ? "bg-[#2E6F40]/15 text-[#2E6F40]"
+                                      : "bg-[#B83E2B]/15 text-[#B83E2B]"
+                                  }`}
+                                >
+                                  {dev.isActive ? "AKTIF" : "NONAKTIF"}
+                                </span>
+                              </td>
+                              <td className="px-3 py-2 text-right">
+                                <div className="inline-flex gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      toggleListenerDevice(
+                                        dev.deviceId,
+                                        !dev.isActive
+                                      )
+                                    }
+                                    className="rounded border border-[#D8CBB8] px-2 py-1 text-[11px] font-semibold text-[#3B281E] hover:bg-[#F5EFE6]"
+                                  >
+                                    {dev.isActive ? "Nonaktifkan" : "Aktifkan"}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      rotateListenerSecret(dev.deviceId)
+                                    }
+                                    className="inline-flex items-center gap-1 rounded border border-[#D8CBB8] px-2 py-1 text-[11px] font-semibold text-[#936F37] hover:bg-[#F5EFE6]"
+                                  >
+                                    <RefreshCw className="h-3 w-3" /> Rotate Key
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {listenerSignals.length > 0 ? (
+                    <div className="overflow-x-auto pt-2">
+                      <h5 className="mb-2 text-xs font-bold text-[#6C5547]">
+                        Log Sinyal Notifikasi Masuk Terbaru
+                      </h5>
+                      <table className="w-full text-left text-xs">
+                        <thead>
+                          <tr className="border-b border-[#E5D9C7] bg-[#F5EFE6] text-[#6C5547]">
+                            <th className="px-3 py-1.5">Waktu</th>
+                            <th className="px-3 py-1.5">Device</th>
+                            <th className="px-3 py-1.5">Aplikasi</th>
+                            <th className="px-3 py-1.5">Nominal</th>
+                            <th className="px-3 py-1.5">Match Status</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#EFE4D4]">
+                          {listenerSignals.slice(0, 10).map((sig) => (
+                            <tr key={sig.id}>
+                              <td className="px-3 py-1.5 text-[11px] text-[#6C5547]">
+                                {formatDateId(sig.createdAt)}{" "}
+                                {formatTimeShort(sig.createdAt)}
+                              </td>
+                              <td className="px-3 py-1.5 font-mono text-[11px]">
+                                {sig.deviceId}
+                              </td>
+                              <td className="px-3 py-1.5 text-[11px]">
+                                {sig.sourceAppName || sig.sourcePackage}
+                              </td>
+                              <td className="px-3 py-1.5 font-semibold">
+                                {formatRupiah(sig.parsedAmount)}
+                              </td>
+                              <td className="px-3 py-1.5">
+                                <span
+                                  className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                    sig.matchStatus === "MATCHED"
+                                      ? "bg-[#2E6F40]/15 text-[#2E6F40]"
+                                      : sig.matchStatus === "UNMATCHED" ||
+                                          sig.matchStatus === "IGNORED"
+                                        ? "bg-[#C87D28]/15 text-[#936F37]"
+                                        : "bg-[#B83E2B]/15 text-[#B83E2B]"
+                                  }`}
+                                >
+                                  {sig.matchStatus}
+                                </span>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  ) : null}
+                </div>
 
                 {/* Payments Ledger */}
                 <div className="card-heritage overflow-x-auto p-5">

@@ -186,6 +186,35 @@ CREATE TABLE IF NOT EXISTS access_audit_logs (
   metadata JSONB,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+CREATE TABLE IF NOT EXISTS qris_listener_devices (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  device_id VARCHAR(100) UNIQUE NOT NULL,
+  device_name VARCHAR(100),
+  secret_key TEXT NOT NULL,
+  merchant_code VARCHAR(100),
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  last_seen_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS qris_signal_logs (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  notification_hash VARCHAR(128) UNIQUE NOT NULL,
+  device_id VARCHAR(100) NOT NULL REFERENCES qris_listener_devices(device_id) ON DELETE CASCADE,
+  gateway_ref_id VARCHAR(120),
+  source_package VARCHAR(160) NOT NULL,
+  source_app_name VARCHAR(120),
+  title TEXT,
+  raw_text TEXT NOT NULL,
+  parsed_amount INTEGER NOT NULL,
+  notified_at TIMESTAMPTZ,
+  order_id UUID REFERENCES orders(id) ON DELETE SET NULL,
+  payment_id UUID REFERENCES payments(id) ON DELETE SET NULL,
+  match_status VARCHAR(30) NOT NULL,
+  raw_payload JSONB,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
 `;
 
 async function seedInitialData() {

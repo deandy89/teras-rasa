@@ -210,3 +210,40 @@ export const accessAuditLogs = pgTable("access_audit_logs", {
   metadata: jsonb("metadata"),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
+
+// 10. Perangkat Android Bridge QRIS Listener
+export const qrisListenerDevices = pgTable("qris_listener_devices", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  deviceId: varchar("device_id", { length: 100 }).notNull().unique(),
+  deviceName: varchar("device_name", { length: 100 }),
+  secretKey: text("secret_key").notNull(),
+  merchantCode: varchar("merchant_code", { length: 100 }),
+  isActive: boolean("is_active").notNull().default(true),
+  lastSeenAt: timestamp("last_seen_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+// 11. Log & Idempotensi Sinyal Notifikasi QRIS Listener
+export const qrisSignalLogs = pgTable("qris_signal_logs", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  notificationHash: varchar("notification_hash", { length: 128 }).notNull().unique(),
+  deviceId: varchar("device_id", { length: 100 })
+    .notNull()
+    .references(() => qrisListenerDevices.deviceId, { onDelete: "cascade" }),
+  gatewayRefId: varchar("gateway_ref_id", { length: 120 }),
+  sourcePackage: varchar("source_package", { length: 160 }).notNull(),
+  sourceAppName: varchar("source_app_name", { length: 120 }),
+  title: text("title"),
+  rawText: text("raw_text").notNull(),
+  parsedAmount: integer("parsed_amount").notNull(),
+  notifiedAt: timestamp("notified_at", { withTimezone: true }),
+  orderId: uuid("order_id").references(() => orders.id, {
+    onDelete: "set null",
+  }),
+  paymentId: uuid("payment_id").references(() => payments.id, {
+    onDelete: "set null",
+  }),
+  matchStatus: varchar("match_status", { length: 30 }).notNull(), // 'MATCHED' | 'UNMATCHED' | 'AMBIGUOUS' | 'AMOUNT_MISMATCH' | 'IGNORED'
+  rawPayload: jsonb("raw_payload"),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+});
