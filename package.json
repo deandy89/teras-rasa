@@ -1,8 +1,8 @@
 {
   "name": "teras-rasa",
-  "version": "1.0.0",
+  "version": "0.1.0",
   "private": true,
-  "description": "TERAS RASA — Warisan Nusantara Integrated Cafe Management System (Self-Order QR, POS, KDS, Inventory & QRIS Audit)",
+  "description": "TERAS RASA — Warisan Nusantara v0.1 Integrated Cafe Management System (Self-Order QR, POS, KDS, Inventory & QRIS Listener)",
   "scripts": {
     "dev": "next dev --turbopack",
     "build": "next build",

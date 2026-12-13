@@ -267,14 +267,14 @@ export function SelfOrderClient({ tableCode }: { tableCode: string }) {
         totalAmount: json.order.totalAmount,
       });
 
-      if (method === "QRIS" && json.payment?.qrisString) {
+      if (method === "QRIS" && json.payment) {
         setCartDrawerOpen(false);
         setQrisModal({
           orderId: json.order.id,
           orderNumber: json.order.orderNumber,
           tableNumber: json.order.tableNumber,
           totalAmount: json.order.totalAmount,
-          qrisString: json.payment.qrisString,
+          qrisString: json.payment.qrisString ?? null,
           gatewayRefId: json.payment.gatewayRefId,
           expiresAt: json.payment.expiresAt,
         });

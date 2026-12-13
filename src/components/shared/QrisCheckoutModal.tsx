@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { CheckCircle2, Clock, ShieldCheck, X } from "lucide-react";
+import { CheckCircle2, Clock, Radio, ShieldCheck, X } from "lucide-react";
 import { QrCodeCanvas } from "./QrCodeCanvas";
 import { formatRupiah } from "@/lib/format";
 import { CornerOrnaments } from "@/components/heritage/HeritageUI";
@@ -11,7 +11,7 @@ export interface QrisModalData {
   orderNumber: string;
   tableNumber: string;
   totalAmount: number;
-  qrisString: string;
+  qrisString: string | null;
   gatewayRefId: string;
   expiresAt: string;
 }
@@ -32,8 +32,6 @@ export function QrisCheckoutModal({
     return Math.max(0, diff);
   });
   const [settled, setSettled] = useState(false);
-  const [simulating, setSimulating] = useState(false);
-  const [simError, setSimError] = useState<string | null>(null);
 
   useEffect(() => {
     const timer = setInterval(() => {
@@ -45,7 +43,7 @@ export function QrisCheckoutModal({
     return () => clearInterval(timer);
   }, [data.expiresAt]);
 
-  // Poll order status + listen to SSE so payment settles automatically upon webhook
+  // Poll order status + listen to SSE so payment settles automatically upon QRIS Listener signal
   useEffect(() => {
     let active = true;
     const checkStatus = async () => {
@@ -95,33 +93,6 @@ export function QrisCheckoutModal({
   const mins = String(Math.floor(secondsLeft / 60)).padStart(2, "0");
   const secs = String(secondsLeft % 60).padStart(2, "0");
 
-  const handleSandboxCallback = async () => {
-    setSimulating(true);
-    setSimError(null);
-    try {
-      const res = await fetch("/api/sandbox/gateway-callback", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          orderNumber: data.orderNumber,
-          outcome: "settlement",
-          issuer: "QRIS Sandbox / GoPay",
-        }),
-      });
-      const json = await res.json();
-      if (!res.ok) {
-        setSimError(json.error || "Simulasi webhook gagal.");
-      } else {
-        setSettled(true);
-        setTimeout(() => onSettled(), 1100);
-      }
-    } catch {
-      setSimError("Gagal menghubungi endpoint simulator gateway.");
-    } finally {
-      setSimulating(false);
-    }
-  };
-
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#3B281E]/60 p-4">
       <div className="card-heritage-brass relative w-full max-w-md p-6 text-[#3B281E]">
@@ -138,7 +109,7 @@ export function QrisCheckoutModal({
         <div className="text-center">
           <div className="inline-flex items-center gap-1.5 rounded-full bg-[#B0894C]/15 px-3 py-1 text-xs font-semibold text-[#936F37]">
             <ShieldCheck className="h-3.5 w-3.5" />
-            QRIS Dinamis Terkunci (Exact Amount)
+            Menunggu Pembayaran QRIS
           </div>
           <h3 className="font-editorial mt-2 text-2xl font-bold">
             {data.orderNumber} · {data.tableNumber}
@@ -152,63 +123,58 @@ export function QrisCheckoutModal({
           <div className="my-6 flex flex-col items-center rounded-2xl border border-[#2E6F40]/30 bg-[#2E6F40]/10 p-6 text-center">
             <CheckCircle2 className="h-14 w-14 text-[#2E6F40]" />
             <p className="mt-3 text-lg font-bold text-[#2E6F40]">
-              Pembayaran Terverifikasi!
+              Pembayaran QRIS Terverifikasi!
             </p>
             <p className="mt-1 text-xs text-[#3B281E]/80">
-              Webhook SHA-512 sukses. Tiket langsung diteruskan ke dapur &amp;
-              barista.
+              Sinyal Teras Rasa QRIS Listener diterima. Tiket langsung diteruskan ke dapur &amp; barista.
             </p>
           </div>
         ) : (
           <>
             <div className="my-4 flex flex-col items-center">
-              <QrCodeCanvas value={data.qrisString} size={210} />
+              {data.qrisString ? (
+                <QrCodeCanvas
+                  value={data.qrisString}
+                  size={210}
+                  alt={`QRIS Teras Rasa untuk ${data.orderNumber}`}
+                />
+              ) : (
+                <div className="w-full rounded-2xl border border-[#B0894C]/45 bg-[#FAF6F0] p-4 text-center">
+                  <p className="text-xs font-semibold text-[#6C5547]">
+                    Pindai kode QRIS resmi <strong>Teras Rasa</strong> di kasir / meja dan masukkan nominal tepat:
+                  </p>
+                  <p className="tabular-nums mt-2 text-2xl font-bold text-[#3B281E]">
+                    {formatRupiah(data.totalAmount)}
+                  </p>
+                </div>
+              )}
+
               <div className="mt-3 flex items-center gap-2 text-xs font-medium text-[#6C5547]">
                 <Clock className="h-3.5 w-3.5 text-[#C87D28]" />
                 <span className="tabular-nums">
-                  Berlaku: {mins}:{secs}
+                  Batas bayar: {mins}:{secs}
                 </span>
                 <span>·</span>
                 <span className="font-mono text-[11px]">
-                  {data.gatewayRefId.slice(0, 18)}
+                  {data.gatewayRefId.slice(0, 22)}
                 </span>
               </div>
             </div>
 
-            <div className="rounded-xl border border-[#E5D9C7] bg-[#F5EFE6] p-3 text-xs text-[#6C5547]">
-              Status pembayaran hanya berubah menjadi <strong>LUNAS</strong>{" "}
-              secara otomatis melalui <em>webhook</em> resmi{" "}
-              <code className="font-mono text-[11px] text-[#3B281E]">
-                /api/webhooks/qris
-              </code>
-              . Menunggu notifikasi gateway...
+            <div className="flex items-start gap-2.5 rounded-xl border border-[#E5D9C7] bg-[#F5EFE6] p-3 text-xs text-[#6C5547]">
+              <Radio className="mt-0.5 h-4 w-4 shrink-0 text-[#2E6F40]" />
+              <div>
+                Status pembayaran otomatis menjadi <strong>LUNAS</strong>{" "}
+                begitu perangkat <strong>Teras Rasa QRIS Listener</strong>{" "}
+                menerima notifikasi transfer sesuai nominal tagihan.
+              </div>
             </div>
 
-            {simError ? (
-              <p className="mt-2 text-xs font-medium text-[#B83A2D]">
-                {simError}
+            {secondsLeft === 0 ? (
+              <p className="mt-2 text-center text-xs font-semibold text-[#B83A2D]">
+                Waktu pembayaran QRIS habis. Silakan buat tagihan QRIS baru atau bayar di kasir.
               </p>
             ) : null}
-
-            {data.gatewayRefId.startsWith("QRIS-") ? (
-              <div className="mt-4 flex flex-col gap-2">
-                <button
-                  type="button"
-                  onClick={handleSandboxCallback}
-                  disabled={simulating || secondsLeft === 0}
-                  className="w-full rounded-xl bg-[#B0894C] px-4 py-2.5 text-xs font-semibold text-[#FAF6F0] transition hover:bg-[#936F37] disabled:opacity-50"
-                >
-                  {simulating
-                    ? "Memverifikasi Signature Webhook..."
-                    : "Simulasikan Bayar QRIS (Signed SHA-512 Webhook)"}
-                </button>
-              </div>
-            ) : (
-              <div className="mt-4 rounded-xl border border-[#2E6F40]/30 bg-[#2E6F40]/10 p-3 text-center text-xs font-medium text-[#2E6F40]">
-                Pindai QRIS di atas via aplikasi e-wallet / m-banking atau
-                Simulator Sandbox <strong>iPaymu</strong>.
-              </div>
-            )}
           </>
         )}
       </div>

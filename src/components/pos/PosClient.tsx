@@ -107,6 +107,18 @@ interface LowStockItem {
   status: string;
 }
 
+interface PosQrisSignalItem {
+  id: string;
+  deviceId: string;
+  sourcePackage: string;
+  sourceAppName: string | null;
+  parsedAmount: number;
+  orderNumber: string | null;
+  tableNumber: string | null;
+  matchStatus: string;
+  createdAt: string;
+}
+
 export function PosClient({
   staffSession,
 }: {
@@ -117,6 +129,7 @@ export function PosClient({
   const [menuItems, setMenuItems] = useState<MenuItem[]>([]);
   const [tables, setTables] = useState<CafeTable[]>([]);
   const [unpaidQrOrders, setUnpaidQrOrders] = useState<UnpaidQrOrder[]>([]);
+  const [recentQrisSignals, setRecentQrisSignals] = useState<PosQrisSignalItem[]>([]);
   const [lowStockAlerts, setLowStockAlerts] = useState<LowStockItem[]>([]);
   const [shiftState, setShiftState] = useState<ShiftState | null>(null);
 
@@ -207,11 +220,12 @@ export function PosClient({
 
   const loadPosData = useCallback(async () => {
     try {
-      const [menuRes, ordersRes, shiftRes, invRes] = await Promise.all([
+      const [menuRes, ordersRes, shiftRes, invRes, sigRes] = await Promise.all([
         fetch("/api/menu"),
         fetch("/api/orders?view=pos_unpaid"),
         fetch("/api/shifts"),
         fetch("/api/inventory"),
+        fetch("/api/pos/qris-signals"),
       ]);
 
       if (menuRes.ok) {
@@ -242,6 +256,10 @@ export function PosClient({
             (i: LowStockItem) => i.status !== "AMAN"
           )
         );
+      }
+      if (sigRes.ok) {
+        const sigData = await sigRes.json();
+        setRecentQrisSignals(sigData.signals ?? []);
       }
     } catch {
       // Load from IndexedDB fallback when offline
@@ -300,6 +318,7 @@ export function PosClient({
           evt.type === "ORDER_CREATED" ||
           evt.type === "ORDER_UPDATED" ||
           evt.type === "PAYMENT_SETTLED" ||
+          evt.type === "QRIS_SIGNAL_LOGGED" ||
           evt.type === "MENU_UPDATED" ||
           evt.type === "STOCK_UPDATED" ||
           evt.type === "SHIFT_UPDATED"
@@ -433,7 +452,7 @@ export function PosClient({
 
     if (!isOnline && paymentMethod === "QRIS") {
       setPosError(
-        "QRIS Dinamis memerlukan koneksi internet untuk verifikasi webhook gateway."
+        "Pembayaran QRIS memerlukan koneksi internet untuk verifikasi Teras Rasa QRIS Listener."
       );
       return;
     }
@@ -485,13 +504,13 @@ export function PosClient({
         return;
       }
 
-      if (paymentMethod === "QRIS" && json.payment?.qrisString) {
+      if (paymentMethod === "QRIS" && json.payment) {
         setQrisModal({
           orderId: json.order.id,
           orderNumber: json.order.orderNumber,
           tableNumber: json.order.tableNumber,
           totalAmount: json.order.totalAmount,
-          qrisString: json.payment.qrisString,
+          qrisString: json.payment.qrisString ?? null,
           gatewayRefId: json.payment.gatewayRefId,
           expiresAt: json.payment.expiresAt,
         });
@@ -585,9 +604,18 @@ export function PosClient({
       <header className="relative flex flex-wrap items-center justify-between gap-3 border-b border-[#E5D9C7] bg-[#F5EFE6] px-4 py-3 sm:px-6">
         <div className="flex items-center gap-3">
           <Link
-            href="/"
+            href={staffSession.role === "OWNER" ? "/admin" : "/"}
             className="rounded-xl border border-[#E5D9C7] bg-[#FAF6F0] p-2 text-[#3B281E] hover:border-[#B0894C]"
-            title="Kembali ke Beranda"
+            title={
+              staffSession.role === "OWNER"
+                ? "Kembali ke Dashboard Owner (/admin)"
+                : "Kembali ke Beranda"
+            }
+            aria-label={
+              staffSession.role === "OWNER"
+                ? "Kembali ke Dashboard Owner"
+                : "Kembali ke Beranda"
+            }
           >
             <ArrowLeft className="h-4 w-4" />
           </Link>
@@ -662,12 +690,21 @@ export function PosClient({
           </button>
 
           {staffSession.role === "OWNER" ? (
-            <Link
-              href="/kds"
-              className="hidden rounded-xl border border-[#3B281E] bg-[#FAF6F0] px-3 py-1.5 text-xs font-semibold text-[#3B281E] hover:bg-[#EFE4D4] md:inline-flex"
-            >
-              Buka KDS →
-            </Link>
+            <div className="flex items-center gap-2">
+              <Link
+                href="/admin"
+                className="inline-flex items-center gap-1 rounded-xl border border-[#B0894C]/60 bg-[#FAF6F0] px-3 py-1.5 text-xs font-bold text-[#936F37] hover:border-[#3B281E] hover:bg-[#EFE4D4]"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                <span>Admin / Owner</span>
+              </Link>
+              <Link
+                href="/kds"
+                className="inline-flex rounded-xl border border-[#3B281E] bg-[#FAF6F0] px-3 py-1.5 text-xs font-semibold text-[#3B281E] hover:bg-[#EFE4D4]"
+              >
+                Kitchen (KDS) →
+              </Link>
+            </div>
           ) : null}
         </div>
       </header>
@@ -1102,13 +1139,24 @@ export function PosClient({
                         key={ord.id}
                         className="rounded-xl border border-[#B0894C]/45 bg-[#F5EFE6] p-3"
                       >
-                        <div className="flex items-center justify-between">
+                        <div className="flex items-center justify-between gap-2">
                           <span className="font-bold text-sm">
                             {ord.orderNumber} · {ord.tableNumber}
                           </span>
-                          <span className="tabular-nums text-xs font-bold text-[#3B281E]">
-                            {formatRupiah(ord.totalAmount)}
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                              ord.paymentStatus === "PENDING_QRIS"
+                                ? "bg-[#C87D28]/20 text-[#936F37]"
+                                : "bg-[#E5D9C7] text-[#3B281E]"
+                            }`}
+                          >
+                            {ord.paymentStatus === "PENDING_QRIS"
+                              ? "Menunggu QRIS"
+                              : "Bayar di Kasir"}
                           </span>
+                        </div>
+                        <div className="tabular-nums mt-0.5 text-xs font-bold text-[#3B281E]">
+                          {formatRupiah(ord.totalAmount)}
                         </div>
                         <div className="mt-1 text-xs text-[#6C5547]">
                           {ord.items
@@ -1122,6 +1170,50 @@ export function PosClient({
                         >
                           Muat ke Kasir &amp; Tagih
                         </button>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+
+              {/* Recent QRIS Listener Signals */}
+              <div>
+                <h4 className="text-xs font-bold tracking-wider text-[#2E6F40] uppercase">
+                  Sinyal QRIS Listener Terbaru ({recentQrisSignals.length})
+                </h4>
+                <div className="mt-2 space-y-2">
+                  {recentQrisSignals.length === 0 ? (
+                    <p className="rounded-xl border border-[#E5D9C7] bg-[#F5EFE6] p-3 text-xs text-[#6C5547]">
+                      Belum ada sinyal notifikasi QRIS masuk.
+                    </p>
+                  ) : (
+                    recentQrisSignals.slice(0, 8).map((sig) => (
+                      <div
+                        key={sig.id}
+                        className="flex items-center justify-between gap-2 rounded-xl border border-[#E5D9C7] bg-[#F5EFE6] px-3 py-2 text-xs"
+                      >
+                        <div>
+                          <div className="font-semibold text-[#3B281E]">
+                            {formatRupiah(sig.parsedAmount)}
+                            {sig.orderNumber ? ` · ${sig.orderNumber}` : ""}
+                          </div>
+                          <div className="text-[10px] text-[#6C5547]">
+                            {sig.sourceAppName || sig.sourcePackage} ·{" "}
+                            <span className="font-mono">{sig.deviceId}</span>
+                          </div>
+                        </div>
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                            sig.matchStatus === "MATCHED"
+                              ? "bg-[#2E6F40]/15 text-[#2E6F40]"
+                              : sig.matchStatus === "UNMATCHED" ||
+                                  sig.matchStatus === "IGNORED"
+                                ? "bg-[#C87D28]/15 text-[#936F37]"
+                                : "bg-[#B83A2B]/15 text-[#B83A2B]"
+                          }`}
+                        >
+                          {sig.matchStatus}
+                        </span>
                       </div>
                     ))
                   )}
@@ -1194,7 +1286,7 @@ export function PosClient({
                     </span>
                   </div>
                   <div className="flex justify-between text-[#2E6F40]">
-                    <span>QRIS Terverifikasi Webhook:</span>
+                    <span>QRIS Terverifikasi Listener:</span>
                     <span className="font-bold">
                       {formatRupiah(shiftState.summary.qrisVerifiedSales)}
                     </span>

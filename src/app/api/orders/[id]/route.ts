@@ -11,9 +11,11 @@ import {
 } from "@/lib/auth";
 import { publishEvent } from "@/lib/events";
 import { deductStockForPaidOrder } from "@/lib/inventory";
-import { createDynamicQrisCharge } from "@/lib/payment-gateway";
 import { expireStaleQrisPayments } from "@/lib/order-service";
-import { calculateMdrFee } from "@/lib/qris";
+import {
+  calculateMdrFee,
+  createPendingQrisPaymentIntent,
+} from "@/lib/qris";
 
 export const dynamic = "force-dynamic";
 
@@ -107,8 +109,8 @@ export async function PATCH(
 
       const verifiedCashierName = guard.session.name;
 
-      // Prepare external QRIS charge outside DB transaction if paymentMethod === 'QRIS'
-      let preCreatedQris: Awaited<ReturnType<typeof createDynamicQrisCharge>> | null =
+      // Prepare QRIS payment intent outside DB transaction if paymentMethod === 'QRIS'
+      let preCreatedQris: ReturnType<typeof createPendingQrisPaymentIntent> | null =
         null;
       if (body.paymentMethod === "QRIS") {
         const [existingOrder] = await db
@@ -128,11 +130,8 @@ export async function PATCH(
             { status: 400 }
           );
         }
-        preCreatedQris = await createDynamicQrisCharge({
+        preCreatedQris = createPendingQrisPaymentIntent({
           orderNumber: existingOrder.orderNumber,
-          totalAmount: existingOrder.totalAmount,
-          tableNumber: existingOrder.tableNumber,
-          customerName: existingOrder.customerName,
         });
       }
 

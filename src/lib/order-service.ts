@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, lt, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, lt, ne, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { ensureDbReady } from "@/db/bootstrap";
 import {
@@ -12,8 +12,10 @@ import {
 import { publishEvent } from "@/lib/events";
 import { calculateOrderTotals } from "@/lib/format";
 import { deductStockForPaidOrder } from "@/lib/inventory";
-import { createDynamicQrisCharge } from "@/lib/payment-gateway";
-import { calculateMdrFee } from "@/lib/qris";
+import {
+  calculateMdrFee,
+  createPendingQrisPaymentIntent,
+} from "@/lib/qris";
 import {
   ANDROID_QRIS_PROVIDER,
   extractOrderNumberHint,
@@ -96,11 +98,8 @@ export async function createOrderWithOptionalPayment(input: CreateOrderInput) {
 
   const qrisCharge =
     method === "QRIS"
-      ? await createDynamicQrisCharge({
+      ? createPendingQrisPaymentIntent({
           orderNumber,
-          totalAmount,
-          tableNumber: input.tableNumber,
-          customerName: input.customerName,
         })
       : null;
 
@@ -312,187 +311,6 @@ export async function expireStaleQrisPayments(): Promise<number> {
   return expiredPayments.length;
 }
 
-export async function processVerifiedQrisSettlement(params: {
-  orderNumber: string;
-  gatewayRefId?: string | null;
-  provider: string;
-  grossAmount?: number;
-  status: "SETTLED" | "EXPIRED" | "FAILED";
-  rawPayload: Record<string, unknown>;
-}) {
-  await ensureDbReady();
-  const db = getDb();
-
-  const outcome = await db.transaction(async (tx) => {
-    const [order] = await tx
-      .select()
-      .from(orders)
-      .where(eq(orders.orderNumber, params.orderNumber))
-      .limit(1);
-
-    if (!order) {
-      return { found: false as const };
-    }
-
-    const [payment] = await tx
-      .select()
-      .from(payments)
-      .where(eq(payments.orderId, order.id))
-      .orderBy(desc(payments.createdAt))
-      .limit(1);
-
-    if (!payment) {
-      return { found: false as const };
-    }
-
-    // Exact-amount Zero-Discrepancy guard
-    if (
-      params.status === "SETTLED" &&
-      params.grossAmount !== undefined &&
-      Math.round(params.grossAmount) !== order.totalAmount
-    ) {
-      await tx.insert(paymentAuditLogs).values({
-        paymentId: payment.id,
-        orderId: order.id,
-        eventType: "WEBHOOK_AMOUNT_MISMATCH",
-        actor: "SYSTEM_WEBHOOK",
-        rawPayload: {
-          expected: order.totalAmount,
-          received: params.grossAmount,
-          raw: params.rawPayload,
-        },
-      });
-      return {
-        found: true as const,
-        amountMismatch: true as const,
-        expectedAmount: order.totalAmount,
-        receivedAmount: params.grossAmount,
-      };
-    }
-
-    // Idempotency protection: already settled!
-    if (payment.status === "SETTLED") {
-      return {
-        found: true as const,
-        amountMismatch: false as const,
-        alreadyProcessed: true,
-        order,
-        payment,
-        lowStockAlerts: [] as string[],
-      };
-    }
-
-    if (params.status === "SETTLED") {
-      const [updatedPayment] = await tx
-        .update(payments)
-        .set({
-          status: "SETTLED",
-          gatewayProvider: params.provider,
-          settledAt: sql`NOW()`,
-        })
-        .where(eq(payments.id, payment.id))
-        .returning();
-
-      const [updatedOrder] = await tx
-        .update(orders)
-        .set({
-          paymentStatus: "PAID",
-          updatedAt: sql`NOW()`,
-        })
-        .where(eq(orders.id, order.id))
-        .returning();
-
-      await tx.insert(paymentAuditLogs).values({
-        paymentId: payment.id,
-        orderId: order.id,
-        eventType: "WEBHOOK_SETTLED",
-        actor: "SYSTEM_WEBHOOK",
-        rawPayload: params.rawPayload,
-      });
-
-      const lowStockAlerts = await deductStockForPaidOrder(
-        tx as unknown as ReturnType<typeof getDb>,
-        order.id,
-        order.orderNumber
-      );
-
-      return {
-        found: true as const,
-        amountMismatch: false as const,
-        alreadyProcessed: false,
-        order: updatedOrder,
-        payment: updatedPayment,
-        lowStockAlerts,
-      };
-    }
-
-    // EXPIRED / FAILED
-    const [updatedPayment] = await tx
-      .update(payments)
-      .set({
-        status: params.status,
-      })
-      .where(eq(payments.id, payment.id))
-      .returning();
-
-    const [updatedOrder] = await tx
-      .update(orders)
-      .set({
-        paymentStatus: params.status === "EXPIRED" ? "EXPIRED" : "UNPAID",
-        updatedAt: sql`NOW()`,
-      })
-      .where(eq(orders.id, order.id))
-      .returning();
-
-    await tx.insert(paymentAuditLogs).values({
-      paymentId: payment.id,
-      orderId: order.id,
-      eventType: params.status === "EXPIRED" ? "QRIS_EXPIRED" : "QRIS_FAILED",
-      actor: "SYSTEM_WEBHOOK",
-      rawPayload: params.rawPayload,
-    });
-
-    return {
-      found: true as const,
-      amountMismatch: false as const,
-      alreadyProcessed: false,
-      order: updatedOrder,
-      payment: updatedPayment,
-      lowStockAlerts: [] as string[],
-    };
-  });
-
-  if (
-    outcome.found &&
-    !outcome.amountMismatch &&
-    !outcome.alreadyProcessed
-  ) {
-    if (outcome.order.paymentStatus === "PAID") {
-      publishEvent({
-        type: "PAYMENT_SETTLED",
-        orderId: outcome.order.id,
-        orderNumber: outcome.order.orderNumber,
-        tableNumber: outcome.order.tableNumber,
-      });
-    } else {
-      publishEvent({
-        type: "ORDER_UPDATED",
-        orderId: outcome.order.id,
-        orderNumber: outcome.order.orderNumber,
-        tableNumber: outcome.order.tableNumber,
-      });
-    }
-    if (outcome.lowStockAlerts.length > 0) {
-      publishEvent({
-        type: "STOCK_UPDATED",
-        payload: { alerts: outcome.lowStockAlerts },
-      });
-    }
-  }
-
-  return outcome;
-}
-
 export interface ProcessAndroidQrisSignalParams {
   deviceId: string;
   notificationHash: string;
@@ -691,7 +509,8 @@ export async function processAndroidQrisSignal(
           .where(
             and(
               eq(orders.paymentStatus, "PENDING_QRIS"),
-              eq(orders.totalAmount, params.parsedAmount)
+              eq(orders.totalAmount, params.parsedAmount),
+              ne(orders.orderStatus, "BATAL")
             )
           )
           .orderBy(desc(orders.createdAt))
@@ -809,7 +628,43 @@ export async function processAndroidQrisSignal(
         };
       }
 
-      // 4. Reject re-settlement if order already PAID
+      // 4. Reject re-settlement if order already PAID or BATAL
+      if (targetOrder.orderStatus === "BATAL") {
+        const [logRow] = await tx
+          .insert(qrisSignalLogs)
+          .values({
+            notificationHash: params.notificationHash,
+            deviceId: params.deviceId,
+            gatewayRefId: params.gatewayRefId,
+            sourcePackage: params.sourcePackage,
+            sourceAppName: params.sourceAppName,
+            title: params.title,
+            rawText: params.rawText,
+            parsedAmount: params.parsedAmount,
+            notifiedAt: params.notifiedAt,
+            orderId: targetOrder.id,
+            paymentId: null,
+            matchStatus: "IGNORED",
+            rawPayload: params.rawPayload,
+          })
+          .returning();
+
+        return {
+          eventMeta: null,
+          outcome: {
+            deduplicated: false,
+            matched: false,
+            matchStatus: "IGNORED" as const,
+            signalId: logRow.id,
+            orderId: targetOrder.id,
+            orderNumber: targetOrder.orderNumber,
+            paymentId: null,
+            reason: "Order sudah dibatalkan (BATAL)",
+            lowStockAlerts: [] as string[],
+          },
+        };
+      }
+
       if (targetOrder.paymentStatus === "PAID") {
         const [settledPayment] = await tx
           .select()
@@ -1015,6 +870,20 @@ export async function processAndroidQrisSignal(
         },
       };
     });
+
+    if (!outcome.deduplicated) {
+      publishEvent({
+        type: "QRIS_SIGNAL_LOGGED",
+        orderId: outcome.orderId ?? undefined,
+        orderNumber: outcome.orderNumber ?? undefined,
+        payload: {
+          signalId: outcome.signalId,
+          matchStatus: outcome.matchStatus,
+          parsedAmount: params.parsedAmount,
+          deviceId: params.deviceId,
+        },
+      });
+    }
 
     if (eventMeta) {
       publishEvent({

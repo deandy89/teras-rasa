@@ -203,7 +203,9 @@ export function AdminClient({
   const [ingredients, setIngredients] = useState<IngredientAdmin[]>([]);
   const [movements, setMovements] = useState<StockMovementAdmin[]>([]);
   const [tables, setTables] = useState<CafeTableAdmin[]>([]);
-  const [originUrl, setOriginUrl] = useState("http://localhost:3000");
+  const [originUrl, setOriginUrl] = useState(() =>
+    (process.env.NEXT_PUBLIC_APP_URL ?? "").trim().replace(/\/$/, "")
+  );
 
   // Menu modal state
   const [menuModalOpen, setMenuModalOpen] = useState(false);
@@ -237,13 +239,15 @@ export function AdminClient({
   // Table create state
   const [newTableLabel, setNewTableLabel] = useState("");
   const [newTableArea, setNewTableArea] = useState("Teras Depan");
-  const [gatewayConfig, setGatewayConfig] = useState<{
-    qrisProvider: string;
-    qrisEnv: string;
-    webhookEndpoint: string;
-    qrisSignalEndpoint?: string;
+  const [listenerSystemConfig, setListenerSystemConfig] = useState<{
+    appVersion: string;
+    qrisChannel: string;
+    qrisSignalEndpoint: string;
     databaseMode: string;
-    keysStatus: Record<string, boolean>;
+    hasStaticQrisPayload: boolean;
+    hasDatabaseUrl: boolean;
+    hasSessionSecret: boolean;
+    pendingQrisCount: number;
   } | null>(null);
   const [listenerDevices, setListenerDevices] = useState<
     Array<{
@@ -265,8 +269,11 @@ export function AdminClient({
       gatewayRefId: string | null;
       sourcePackage: string;
       sourceAppName: string | null;
+      rawText?: string | null;
       parsedAmount: number;
       orderId: string | null;
+      orderNumber?: string | null;
+      tableNumber?: string | null;
       paymentId: string | null;
       matchStatus: string;
       createdAt: string;
@@ -284,20 +291,26 @@ export function AdminClient({
   } | null>(null);
   const [listenerFeedback, setListenerFeedback] = useState<string | null>(null);
   const [copiedSecret, setCopiedSecret] = useState(false);
+  const [pairingModal, setPairingModal] = useState<{
+    deviceId: string;
+    deviceName: string | null;
+    isActive: boolean;
+    payloadJson: string;
+  } | null>(null);
+  const [pairingLoadingId, setPairingLoadingId] = useState<string | null>(null);
+  const [copiedPairingJson, setCopiedPairingJson] = useState(false);
 
   const loadAll = useCallback(async () => {
     const dashUrl = dateFilter
       ? `/api/admin/dashboard?date=${encodeURIComponent(dateFilter)}`
       : "/api/admin/dashboard";
-    const [dashRes, menuRes, invRes, tblRes, gwRes, listenerRes] =
-      await Promise.all([
-        fetch(dashUrl),
-        fetch("/api/menu"),
-        fetch("/api/inventory"),
-        fetch("/api/tables"),
-        isOwner ? fetch("/api/admin/gateway") : Promise.resolve(null),
-        isOwner ? fetch("/api/admin/listener-devices") : Promise.resolve(null),
-      ]);
+    const [dashRes, menuRes, invRes, tblRes, listenerRes] = await Promise.all([
+      fetch(dashUrl),
+      fetch("/api/menu"),
+      fetch("/api/inventory"),
+      fetch("/api/tables"),
+      isOwner ? fetch("/api/admin/listener-devices") : Promise.resolve(null),
+    ]);
 
     if (dashRes.ok) setDashboard(await dashRes.json());
     if (menuRes.ok) {
@@ -314,11 +327,9 @@ export function AdminClient({
       const t = await tblRes.json();
       setTables(t.tables ?? []);
     }
-    if (gwRes && gwRes.ok) {
-      setGatewayConfig(await gwRes.json());
-    }
     if (listenerRes && listenerRes.ok) {
       const ld = await listenerRes.json();
+      setListenerSystemConfig(ld.systemConfig ?? null);
       setListenerDevices(ld.devices ?? []);
       setListenerSignals(ld.signals ?? []);
     }
@@ -338,6 +349,7 @@ export function AdminClient({
           evt.type === "ORDER_CREATED" ||
           evt.type === "ORDER_UPDATED" ||
           evt.type === "PAYMENT_SETTLED" ||
+          evt.type === "QRIS_SIGNAL_LOGGED" ||
           evt.type === "STOCK_UPDATED" ||
           evt.type === "MENU_UPDATED" ||
           evt.type === "SHIFT_UPDATED"
@@ -527,9 +539,58 @@ export function AdminClient({
   };
 
   const handleLockScreen = async () => {
+    setPairingModal(null);
+    setRevealedDeviceSecret(null);
     await fetch("/api/auth/logout", { method: "POST" });
     router.push(`/gate?role=${staffSession.role}&next=/admin`);
     router.refresh();
+  };
+
+  const openPairingModal = async (deviceId: string) => {
+    if (!isOwner) return;
+    setPairingLoadingId(deviceId);
+    setListenerFeedback(null);
+    setCopiedPairingJson(false);
+    try {
+      const res = await fetch("/api/admin/listener-devices/pairing", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ deviceId }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.pairingPayload) {
+        setListenerFeedback(data.error ?? "Gagal memuat QR Pairing perangkat");
+        return;
+      }
+      setPairingModal({
+        deviceId: data.device?.deviceId ?? deviceId,
+        deviceName: data.device?.deviceName ?? null,
+        isActive: Boolean(data.device?.isActive),
+        payloadJson: JSON.stringify(data.pairingPayload),
+      });
+    } catch {
+      setListenerFeedback("Gagal menghubungi server untuk membuat QR Pairing");
+    } finally {
+      setPairingLoadingId(null);
+    }
+  };
+
+  const closePairingModal = () => {
+    setPairingModal(null);
+    setCopiedPairingJson(false);
+  };
+
+  const copyPairingJson = async () => {
+    if (
+      !pairingModal?.payloadJson ||
+      typeof navigator === "undefined" ||
+      !navigator.clipboard
+    ) {
+      return;
+    }
+    await navigator.clipboard.writeText(pairingModal.payloadJson);
+    setCopiedPairingJson(true);
+    setTimeout(() => setCopiedPairingJson(false), 1800);
   };
 
   const registerListenerDevice = async (e: React.FormEvent) => {
@@ -639,7 +700,7 @@ export function AdminClient({
   return (
     <div className="flex min-h-screen flex-col bg-[#F5EFE6] text-[#3B281E] lg:flex-row">
       {/* Dark Roasted Coffee Sidebar with Corner Ornaments (UI Reference 2) */}
-      <aside className="relative flex w-full shrink-0 flex-col justify-between bg-[#3B281E] p-5 text-[#FAF6F0] lg:w-64">
+      <aside className="relative flex w-full shrink-0 flex-col justify-between bg-[#3B281E] p-5 text-[#FAF6F0] lg:w-64 print:hidden">
         <div>
           <div className="flex items-center justify-between border-b border-[#B0894C]/30 pb-4">
             <div>
@@ -724,10 +785,10 @@ export function AdminClient({
       {/* Main Content */}
       <main className="flex-1 p-5 sm:p-7">
         {/* Top Header */}
-        <header className="flex flex-wrap items-center justify-between gap-4 pb-5">
+        <header className="flex flex-wrap items-center justify-between gap-4 pb-5 print:hidden">
           <div>
             <h2 className="font-editorial text-2xl font-bold sm:text-3xl">
-              Dashboard Manager &amp; Owner
+              Dashboard {isOwner ? "Owner" : "Manager"}
             </h2>
             <p className="text-xs text-[#6C5547]">
               {formatDateId(new Date())} · Pantau performa operasional &amp;
@@ -735,7 +796,33 @@ export function AdminClient({
             </p>
           </div>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2.5">
+            {activeTab !== "dashboard" ? (
+              <button
+                type="button"
+                onClick={() => setActiveTab("dashboard")}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[#B0894C]/60 bg-[#FAF6F0] px-3 py-2 text-xs font-bold text-[#936F37] hover:border-[#3B281E]"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                {isOwner ? "Kembali ke Dashboard Owner" : "Kembali ke Dashboard"}
+              </button>
+            ) : null}
+            {isOwner ? (
+              <div className="flex items-center gap-2">
+                <Link
+                  href="/pos"
+                  className="rounded-xl border border-[#3B281E] bg-[#FAF6F0] px-3 py-2 text-xs font-bold text-[#3B281E] hover:bg-[#EFE4D4]"
+                >
+                  Kasir (POS) →
+                </Link>
+                <Link
+                  href="/kds"
+                  className="rounded-xl border border-[#B0894C] bg-[#3B281E] px-3 py-2 text-xs font-bold text-[#FAF6F0] hover:bg-[#2a1c14]"
+                >
+                  Kitchen (KDS) →
+                </Link>
+              </div>
+            ) : null}
             <div className="flex items-center gap-2 rounded-xl border border-[#E5D9C7] bg-[#FAF6F0] px-3 py-2 text-xs">
               <Calendar className="h-4 w-4 text-[#B0894C]" />
               <input
@@ -1284,89 +1371,86 @@ export function AdminClient({
 
             {isOwner ? (
               <>
-                {/* Owner-only Payment Gateway & Cloud DB Readiness Panel */}
-                {gatewayConfig ? (
-                  <div className="card-heritage-brass p-5">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div>
-                        <h4 className="font-editorial text-xl font-bold">
-                          Konfigurasi Payment Gateway &amp; Database (Owner)
-                        </h4>
-                        <p className="text-xs text-[#6C5547]">
-                          Salin URL Callback (`notifyUrl`) ini ke dashboard{" "}
-                          <strong>iPaymu</strong> setelah mengisi{" "}
-                          <code>IPAYMU_VA</code> &amp;{" "}
-                          <code>IPAYMU_API_KEY</code>.
-                        </p>
-                      </div>
-                      <span className="rounded-full bg-[#3B281E] px-3 py-1 text-xs font-bold text-[#FAF6F0]">
-                        {gatewayConfig.qrisProvider} ·{" "}
-                        {gatewayConfig.qrisEnv.toUpperCase()}
-                      </span>
-                    </div>
-
-                    <div className="mt-3 rounded-xl border border-[#E5D9C7] bg-[#F5EFE6] p-3 text-xs">
-                      <div className="font-semibold text-[#6C5547]">
-                        Endpoint Webhook QRIS Resmi:
-                      </div>
-                      <code className="mt-0.5 block font-mono text-xs font-bold text-[#3B281E]">
-                        {gatewayConfig.webhookEndpoint}
-                      </code>
-                    </div>
-
-                    <div className="mt-3 flex flex-wrap gap-2 text-[11px]">
-                      <span
-                        className={`rounded-full px-2.5 py-1 font-semibold ${
-                          gatewayConfig.databaseMode === "EXTERNAL_POSTGRES"
-                            ? "bg-[#2E6F40]/15 text-[#2E6F40]"
-                            : "bg-[#C87D28]/15 text-[#936F37]"
-                        }`}
-                      >
-                        DB: {gatewayConfig.databaseMode}
-                      </span>
-                      {Object.entries(gatewayConfig.keysStatus).map(
-                        ([key, configured]) => (
-                          <span
-                            key={key}
-                            className={`rounded-full px-2.5 py-1 font-mono ${
-                              configured
-                                ? "bg-[#2E6F40]/15 text-[#2E6F40]"
-                                : "bg-[#E5D9C7]/70 text-[#6C5547]"
-                            }`}
-                          >
-                            {key}: {configured ? "TERISI" : "KOSONG"}
-                          </span>
-                        )
-                      )}
-                    </div>
-                  </div>
-                ) : null}
-
                 {/* Owner-only Android QRIS Listener Bridge Devices & Logs */}
-                <div className="card-heritage space-y-4 p-5">
+                <div className="card-heritage-brass space-y-4 p-5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
                       <Smartphone className="h-5 w-5 text-[#936F37]" />
                       <div>
                         <h4 className="font-editorial text-xl font-bold">
-                          Android QRIS Listener Bridge (Owner)
+                          Teras Rasa QRIS Listener (Owner · v0.1)
                         </h4>
                         <p className="text-xs text-[#6C5547]">
-                          Daftarkan perangkat HP Android penerima notifikasi QRIS dan pantau sinyal masuk real-time.
+                          Jalur verifikasi pembayaran QRIS utama via notifikasi perangkat Android terdaftar (tanpa payment gateway pihak ketiga).
                         </p>
                       </div>
                     </div>
-                    <span className="rounded-full bg-[#3B281E] px-3 py-1 text-xs font-bold text-[#FAF6F0]">
-                      {listenerDevices.filter((d) => d.isActive).length} Device Aktif
-                    </span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {listenerSystemConfig ? (
+                        <span
+                          className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${
+                            listenerSystemConfig.databaseMode === "EXTERNAL_POSTGRES"
+                              ? "bg-[#2E6F40]/15 text-[#2E6F40]"
+                              : "bg-[#C87D28]/15 text-[#936F37]"
+                          }`}
+                        >
+                          DB: {listenerSystemConfig.databaseMode}
+                        </span>
+                      ) : null}
+                      <span className="rounded-full bg-[#3B281E] px-3 py-1 text-xs font-bold text-[#FAF6F0]">
+                        {listenerDevices.filter((d) => d.isActive).length} Device Aktif
+                      </span>
+                    </div>
                   </div>
+
+                  {listenerSystemConfig ? (
+                    <div className="flex flex-wrap gap-2 text-[11px]">
+                      <span className="rounded-full bg-[#E5D9C7]/70 px-2.5 py-1 font-semibold text-[#3B281E]">
+                        Tagihan QRIS Pending: {listenerSystemConfig.pendingQrisCount}
+                      </span>
+                      <span
+                        className={`rounded-full px-2.5 py-1 font-semibold ${
+                          listenerSystemConfig.hasStaticQrisPayload
+                            ? "bg-[#2E6F40]/15 text-[#2E6F40]"
+                            : "bg-[#E5D9C7]/70 text-[#6C5547]"
+                        }`}
+                      >
+                        QRIS Static Display:{" "}
+                        {listenerSystemConfig.hasStaticQrisPayload
+                          ? "TERKONFIGURASI"
+                          : "STAND KASIR / MEJA"}
+                      </span>
+                      <span
+                        className={`rounded-full px-2.5 py-1 font-mono ${
+                          listenerSystemConfig.hasDatabaseUrl
+                            ? "bg-[#2E6F40]/15 text-[#2E6F40]"
+                            : "bg-[#E5D9C7]/70 text-[#6C5547]"
+                        }`}
+                      >
+                        DATABASE_URL:{" "}
+                        {listenerSystemConfig.hasDatabaseUrl ? "TERISI" : "LOKAL"}
+                      </span>
+                      <span
+                        className={`rounded-full px-2.5 py-1 font-mono ${
+                          listenerSystemConfig.hasSessionSecret
+                            ? "bg-[#2E6F40]/15 text-[#2E6F40]"
+                            : "bg-[#E5D9C7]/70 text-[#6C5547]"
+                        }`}
+                      >
+                        AUTH_SESSION_SECRET:{" "}
+                        {listenerSystemConfig.hasSessionSecret
+                          ? "TERISI"
+                          : "DEFAULT"}
+                      </span>
+                    </div>
+                  ) : null}
 
                   <div className="rounded-xl border border-[#E5D9C7] bg-[#F5EFE6] p-3 text-xs">
                     <div className="font-semibold text-[#6C5547]">
                       Endpoint Receiver Sinyal (POST JSON + HMAC-SHA256):
                     </div>
                     <code className="mt-0.5 block font-mono text-xs font-bold text-[#3B281E]">
-                      {gatewayConfig?.qrisSignalEndpoint ??
+                      {listenerSystemConfig?.qrisSignalEndpoint ??
                         `${originUrl}/api/payments/qris-signal`}
                     </code>
                     <p className="mt-1 text-[11px] text-[#6C5547]">
@@ -1522,7 +1606,18 @@ export function AdminClient({
                                 </span>
                               </td>
                               <td className="px-3 py-2 text-right">
-                                <div className="inline-flex gap-1.5">
+                                <div className="inline-flex flex-wrap justify-end gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => openPairingModal(dev.deviceId)}
+                                    disabled={pairingLoadingId === dev.deviceId}
+                                    className="inline-flex items-center gap-1 rounded border border-[#B0894C] bg-[#3B281E] px-2.5 py-1 text-[11px] font-bold text-[#FAF6F0] hover:bg-[#2a1c14] disabled:opacity-60"
+                                  >
+                                    <QrCode className="h-3 w-3 text-[#D9C096]" />
+                                    {pairingLoadingId === dev.deviceId
+                                      ? "Memuat..."
+                                      : "QR Pairing"}
+                                  </button>
                                   <button
                                     type="button"
                                     onClick={() =>
@@ -1565,11 +1660,12 @@ export function AdminClient({
                             <th className="px-3 py-1.5">Device</th>
                             <th className="px-3 py-1.5">Aplikasi</th>
                             <th className="px-3 py-1.5">Nominal</th>
+                            <th className="px-3 py-1.5">Order</th>
                             <th className="px-3 py-1.5">Match Status</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-[#EFE4D4]">
-                          {listenerSignals.slice(0, 10).map((sig) => (
+                          {listenerSignals.slice(0, 15).map((sig) => (
                             <tr key={sig.id}>
                               <td className="px-3 py-1.5 text-[11px] text-[#6C5547]">
                                 {formatDateId(sig.createdAt)}{" "}
@@ -1583,6 +1679,11 @@ export function AdminClient({
                               </td>
                               <td className="px-3 py-1.5 font-semibold">
                                 {formatRupiah(sig.parsedAmount)}
+                              </td>
+                              <td className="px-3 py-1.5 font-mono text-[11px] text-[#3B281E]">
+                                {sig.orderNumber
+                                  ? `${sig.orderNumber}${sig.tableNumber ? ` (${sig.tableNumber})` : ""}`
+                                  : "-"}
                               </td>
                               <td className="px-3 py-1.5">
                                 <span
@@ -1616,7 +1717,7 @@ export function AdminClient({
                       <tr className="border-b border-[#E5D9C7] bg-[#F5EFE6] text-[#6C5547]">
                         <th className="px-3 py-2">Order</th>
                         <th className="px-3 py-2">Metode</th>
-                        <th className="px-3 py-2">Gateway / Ref</th>
+                        <th className="px-3 py-2">Channel / Ref</th>
                         <th className="px-3 py-2">Gross</th>
                         <th className="px-3 py-2">MDR</th>
                         <th className="px-3 py-2">Net</th>
@@ -1809,7 +1910,7 @@ export function AdminClient({
         {/* TAB 5: MEJA & QR */}
         {activeTab === "tables" ? (
           <section className="space-y-5">
-            <div className="flex flex-wrap items-end justify-between gap-4">
+            <div className="flex flex-wrap items-end justify-between gap-4 print:hidden">
               <div>
                 <h3 className="font-editorial text-2xl font-bold">
                   Manajemen Meja &amp; Generator QR Self-Order
@@ -1856,13 +1957,18 @@ export function AdminClient({
               </div>
             </div>
 
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4">
+            <div
+              id="table-qr-print"
+              className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 print:grid-cols-3 print:gap-4"
+            >
               {tables.map((table) => {
-                const targetUrl = `${originUrl}/order/${table.code}`;
+                const targetUrl = originUrl
+                  ? `${originUrl.replace(/\/$/, "")}/order/${table.code}`
+                  : "";
                 return (
                   <div
                     key={table.id}
-                    className="card-heritage-brass relative flex flex-col items-center p-5 text-center"
+                    className="card-heritage-brass relative flex break-inside-avoid flex-col items-center p-5 text-center print:shadow-none"
                   >
                     <CornerOrnaments size={14} opacity={0.5} />
                     <div className="font-editorial text-xl font-bold">
@@ -1872,14 +1978,18 @@ export function AdminClient({
                       {table.area} · Kapasitas {table.capacity} kursi
                     </div>
                     <div className="my-3">
-                      <QrCodeCanvas value={targetUrl} size={148} />
+                      <QrCodeCanvas
+                        value={targetUrl}
+                        size={148}
+                        alt={`QR Self-Order ${table.label}`}
+                      />
                     </div>
                     <div className="text-[10px] font-mono text-[#6C5547]">
                       /order/{table.code}
                     </div>
                     <Link
                       href={`/order/${table.code}`}
-                      className="mt-3 inline-flex items-center gap-1 rounded-xl bg-[#3B281E] px-3.5 py-1.5 text-xs font-semibold text-[#FAF6F0] hover:bg-[#2a1c14]"
+                      className="qr-print-hide mt-3 inline-flex items-center gap-1 rounded-xl bg-[#3B281E] px-3.5 py-1.5 text-xs font-semibold text-[#FAF6F0] hover:bg-[#2a1c14] print:hidden"
                     >
                       Buka Menu Meja
                       <ExternalLink className="h-3 w-3" />
@@ -2201,6 +2311,113 @@ export function AdminClient({
                 Simpan Bahan
               </button>
             </div>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Owner-only QR Pairing Modal for Teras Rasa QRIS Listener */}
+      {isOwner && pairingModal ? (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#3B281E]/65 p-4 print:hidden"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="qr-pairing-modal-title"
+        >
+          <div className="card-heritage-brass relative w-full max-w-md p-6 text-[#3B281E]">
+            <CornerOrnaments size={16} opacity={0.55} />
+            <button
+              type="button"
+              onClick={closePairingModal}
+              className="absolute top-4 right-4 rounded-lg p-1.5 text-[#6C5547] hover:bg-[#E5D9C7]/50"
+              aria-label="Tutup modal QR Pairing"
+            >
+              <X className="h-5 w-5" />
+            </button>
+
+            <div className="text-center">
+              <div className="inline-flex items-center gap-1.5 rounded-full bg-[#3B281E] px-3 py-1 text-[11px] font-bold text-[#FAF6F0]">
+                <Smartphone className="h-3.5 w-3.5 text-[#D9C096]" />
+                QR Pairing · Teras Rasa QRIS Listener
+              </div>
+              <h3
+                id="qr-pairing-modal-title"
+                className="font-editorial mt-2 text-2xl font-bold"
+              >
+                {pairingModal.deviceId}
+              </h3>
+              <div className="mt-1 flex items-center justify-center gap-2 text-xs text-[#6C5547]">
+                {pairingModal.deviceName ? (
+                  <span>{pairingModal.deviceName}</span>
+                ) : null}
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                    pairingModal.isActive
+                      ? "bg-[#2E6F40]/15 text-[#2E6F40]"
+                      : "bg-[#B83E2B]/15 text-[#B83E2B]"
+                  }`}
+                >
+                  {pairingModal.isActive ? "AKTIF" : "NONAKTIF"}
+                </span>
+              </div>
+            </div>
+
+            {!pairingModal.isActive ? (
+              <div className="mt-3 rounded-xl border border-[#C87D28]/40 bg-[#C87D28]/10 px-3 py-2 text-center text-[11px] font-semibold text-[#936F37]">
+                Perangkat ini sedang NONAKTIF. Aktifkan terlebih dahulu agar sinyal QRIS diterima server.
+              </div>
+            ) : null}
+
+            <div className="my-4 flex flex-col items-center">
+              <QrCodeCanvas
+                value={pairingModal.payloadJson}
+                size={220}
+                alt={`QR Pairing perangkat ${pairingModal.deviceId}`}
+              />
+              <p className="mt-2 text-[11px] text-[#6C5547]">
+                Pindai QR ini langsung dari menu <strong>Scan Pairing QR</strong> pada aplikasi Android Teras Rasa QRIS Listener.
+              </p>
+            </div>
+
+            <div className="flex items-start gap-2 rounded-xl border border-[#B83A2D]/35 bg-[#B83A2D]/10 p-3 text-[11px] text-[#8E2A20]">
+              <Lock className="mt-0.5 h-4 w-4 shrink-0 text-[#B83A2D]" />
+              <div>
+                <strong>Rahasia — Jangan Disebarkan!</strong> Kode QR dan payload JSON ini memuat <em>secret key</em> perangkat. Jangan difoto, diunggah, atau dibagikan ke pihak yang tidak berwenang.
+              </div>
+            </div>
+
+            <div className="mt-3 rounded-xl border border-[#E5D9C7] bg-[#F5EFE6] p-2.5">
+              <div className="mb-1 flex items-center justify-between">
+                <span className="text-[11px] font-semibold text-[#6C5547]">
+                  Payload JSON Cadangan:
+                </span>
+                <button
+                  type="button"
+                  onClick={copyPairingJson}
+                  className="inline-flex items-center gap-1 rounded-lg bg-[#3B281E] px-2.5 py-1 text-[11px] font-bold text-[#FAF6F0] hover:bg-[#2a1c14]"
+                >
+                  {copiedPairingJson ? (
+                    <>
+                      <Check className="h-3.5 w-3.5 text-[#4ADE80]" /> JSON Tersalin
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-3.5 w-3.5 text-[#D9C096]" /> Salin JSON
+                    </>
+                  )}
+                </button>
+              </div>
+              <pre className="max-h-24 overflow-y-auto break-all whitespace-pre-wrap rounded bg-white/80 p-2 font-mono text-[10px] text-[#3B281E] select-all">
+                {pairingModal.payloadJson}
+              </pre>
+            </div>
+
+            <button
+              type="button"
+              onClick={closePairingModal}
+              className="mt-4 w-full rounded-xl border border-[#3B281E] bg-[#FAF6F0] py-2 text-xs font-bold text-[#3B281E] hover:bg-[#EFE4D4]"
+            >
+              Tutup Modal
+            </button>
           </div>
         </div>
       ) : null}

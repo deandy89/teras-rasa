@@ -13,15 +13,20 @@ import {
   CornerOrnaments,
   RosterDivider,
 } from "@/components/heritage/HeritageUI";
+import { getVerifiedStaffSession } from "@/lib/auth";
+import { isRouteAllowedForRole, TERAS_RASA_ROLE_MATRIX } from "@/types/rbac";
+
+export const dynamic = "force-dynamic";
 
 const MODULES = [
   {
     href: "/order/meja-12",
     badge: "UI Front · Pelanggan",
     title: "Self-Order QR Meja",
-    desc: "Katalog menu responsif untuk scan QR di meja (contoh Meja 12), catatan racikan, & checkout QRIS Dinamis atau bayar di kasir.",
+    desc: "Katalog menu responsif untuk scan QR di meja (contoh Meja 12), catatan racikan, & checkout QRIS atau bayar di kasir.",
     icon: Smartphone,
     accent: "bg-[#B0894C] text-[#FAF6F0]",
+    staffProtected: false,
   },
   {
     href: "/pos",
@@ -30,6 +35,7 @@ const MODULES = [
     desc: "Validasi pesanan QR meja & input langsung, PPN 11% otomatis, pembayaran Tunai / QRIS / Debit, cetak thermal ESC/POS & tutup shift.",
     icon: CreditCard,
     accent: "bg-[#3B281E] text-[#FAF6F0]",
+    staffProtected: true,
   },
   {
     href: "/kds",
@@ -38,6 +44,7 @@ const MODULES = [
     desc: "Papan Kanban 4 tahap (Baru → Diproses → Siap Saji → Selesai) dengan timer badge SLA dan sorotan catatan racikan.",
     icon: ChefHat,
     accent: "bg-[#2E6F40] text-[#FAF6F0]",
+    staffProtected: true,
   },
   {
     href: "/admin",
@@ -46,10 +53,16 @@ const MODULES = [
     desc: "KPI omzet real-time, grafik penjualan tiap jam, manajemen menu & resep, stok bahan baku otomatis, audit QRIS & cetak QR meja.",
     icon: LayoutDashboard,
     accent: "bg-[#936F37] text-[#FAF6F0]",
+    staffProtected: true,
   },
 ];
 
-export default function HomePage() {
+export default async function HomePage() {
+  const activeSession = await getVerifiedStaffSession();
+  const activePolicy = activeSession
+    ? TERAS_RASA_ROLE_MATRIX[activeSession.role]
+    : null;
+
   return (
     <main className="min-h-screen bg-[#F5EFE6] px-4 py-8 text-[#3B281E] sm:px-8">
       <div className="mx-auto max-w-6xl">
@@ -67,7 +80,7 @@ export default function HomePage() {
 
             <div className="flex-1 text-center md:text-left">
               <div className="inline-flex items-center gap-2 rounded-full border border-[#B0894C]/40 bg-[#F5EFE6] px-3.5 py-1 text-xs font-semibold tracking-wider text-[#936F37] uppercase">
-                Heritage Veranda Edition · Terpadu
+                v0.1 · Heritage Veranda Edition
               </div>
               <h1 className="font-editorial mt-3 text-4xl font-bold tracking-wide text-[#3B281E] sm:text-5xl">
                 TERAS RASA
@@ -81,20 +94,39 @@ export default function HomePage() {
                 <strong className="text-[#3B281E]">POS Kasir</strong>,{" "}
                 <strong className="text-[#3B281E]">KDS Dapur &amp; Barista</strong>
                 , pemotongan <strong className="text-[#3B281E]">Stok Resep</strong>{" "}
-                otomatis, hingga <strong className="text-[#3B281E]">Audit QRIS Zero-Discrepancy</strong>.
+                otomatis, hingga <strong className="text-[#3B281E]">Teras Rasa QRIS Listener</strong>.
               </p>
 
               <div className="mt-5 flex flex-wrap justify-center gap-3 text-xs font-medium text-[#3B281E] md:justify-start">
-                <Link
-                  href="/gate"
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#3B281E] px-4 py-2 font-bold text-[#FAF6F0] transition hover:bg-[#2a1c14]"
-                >
-                  <KeyRound className="h-4 w-4 text-[#B0894C]" />
-                  Masuk Role Gate Staf (PIN / Akun)
-                </Link>
+                {activeSession && activePolicy ? (
+                  <>
+                    <Link
+                      href={activePolicy.primaryRoute}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-[#3B281E] px-4 py-2 font-bold text-[#FAF6F0] transition hover:bg-[#2a1c14]"
+                    >
+                      <ShieldCheck className="h-4 w-4 text-[#B0894C]" />
+                      Lanjutkan sebagai {activeSession.name} ({activePolicy.label}) →
+                    </Link>
+                    <Link
+                      href="/gate?switch=1"
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-[#B0894C]/60 bg-[#FAF6F0] px-3.5 py-2 font-semibold text-[#936F37] transition hover:border-[#3B281E]"
+                    >
+                      <KeyRound className="h-3.5 w-3.5" />
+                      Ganti Akun Staf
+                    </Link>
+                  </>
+                ) : (
+                  <Link
+                    href="/gate"
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-[#3B281E] px-4 py-2 font-bold text-[#FAF6F0] transition hover:bg-[#2a1c14]"
+                  >
+                    <KeyRound className="h-4 w-4 text-[#B0894C]" />
+                    Masuk Role Gate Staf (PIN / Akun)
+                  </Link>
+                )}
                 <span className="inline-flex items-center gap-1.5 rounded-lg border border-[#E5D9C7] bg-[#F5EFE6] px-3 py-1.5">
                   <ShieldCheck className="h-4 w-4 text-[#2E6F40]" />
-                  RBAC HttpOnly + Webhook QRIS SHA-512
+                  RBAC HttpOnly + QRIS Listener HMAC-SHA256
                 </span>
                 <span className="inline-flex items-center gap-1.5 rounded-lg border border-[#E5D9C7] bg-[#F5EFE6] px-3 py-1.5">
                   <WifiOff className="h-4 w-4 text-[#C87D28]" />
@@ -111,11 +143,18 @@ export default function HomePage() {
         <section className="grid gap-5 md:grid-cols-2">
           {MODULES.map((mod) => {
             const Icon = mod.icon;
+            const restrictedForActiveStaff = Boolean(
+              activeSession &&
+                mod.staffProtected &&
+                !isRouteAllowedForRole(activeSession.role, mod.href)
+            );
             return (
               <Link
                 key={mod.href}
                 href={mod.href}
-                className="card-heritage group relative flex flex-col justify-between p-6 transition hover:-translate-y-0.5 hover:border-[#B0894C]"
+                className={`card-heritage group relative flex flex-col justify-between p-6 transition hover:-translate-y-0.5 hover:border-[#B0894C] ${
+                  restrictedForActiveStaff ? "opacity-75" : ""
+                }`}
               >
                 <CornerOrnaments size={14} opacity={0.4} />
                 <div>
@@ -138,7 +177,11 @@ export default function HomePage() {
                 </div>
 
                 <div className="mt-5 flex items-center justify-between border-t border-[#E5D9C7] pt-3 text-xs font-semibold text-[#B0894C]">
-                  <span>Buka Modul</span>
+                  <span>
+                    {restrictedForActiveStaff
+                      ? "Khusus Role Terkait"
+                      : "Buka Modul"}
+                  </span>
                   <span className="transition group-hover:translate-x-1">→</span>
                 </div>
               </Link>
@@ -152,7 +195,7 @@ export default function HomePage() {
             <div className="flex items-center gap-2">
               <QrCode className="h-5 w-5 text-[#B0894C]" />
               <h3 className="font-editorial text-lg font-bold">
-                Uji Cepat Self-Order QR Meja
+                Akses Cepat Menu QR Meja
               </h3>
             </div>
             <span className="text-xs text-[#6C5547]">

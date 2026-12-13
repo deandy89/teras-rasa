@@ -212,9 +212,18 @@ export function KdsClient({
         <header className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#B0894C]/55 bg-[#3B281E] px-4 py-3 text-[#FAF6F0]">
           <div className="flex flex-wrap items-center gap-3">
             <Link
-              href="/"
+              href={staffSession.role === "OWNER" ? "/admin" : "/"}
               className="rounded-lg border border-[#B0894C]/40 bg-[#4A3327] p-1.5 text-[#FAF6F0] hover:bg-[#5b4031]"
-              title="Beranda"
+              title={
+                staffSession.role === "OWNER"
+                  ? "Kembali ke Dashboard Owner (/admin)"
+                  : "Kembali ke Beranda"
+              }
+              aria-label={
+                staffSession.role === "OWNER"
+                  ? "Kembali ke Dashboard Owner"
+                  : "Kembali ke Beranda"
+              }
             >
               <ArrowLeft className="h-4 w-4" />
             </Link>
@@ -226,7 +235,24 @@ export function KdsClient({
             </span>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
+            {staffSession.role === "OWNER" ? (
+              <div className="flex items-center gap-2">
+                <Link
+                  href="/admin"
+                  className="inline-flex items-center gap-1 rounded-lg border border-[#B0894C] bg-[#B0894C] px-2.5 py-1.5 text-xs font-bold text-[#FAF6F0] hover:bg-[#936F37]"
+                >
+                  <ArrowLeft className="h-3.5 w-3.5" />
+                  <span>Admin / Owner</span>
+                </Link>
+                <Link
+                  href="/pos"
+                  className="inline-flex items-center rounded-lg border border-[#B0894C]/55 bg-[#4A3327] px-2.5 py-1.5 text-xs font-semibold text-[#FAF6F0] hover:bg-[#5b4031]"
+                >
+                  Kasir (POS)
+                </Link>
+              </div>
+            ) : null}
             <button
               type="button"
               onClick={() => setSoundEnabled((s) => !s)}

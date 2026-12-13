@@ -25,9 +25,6 @@ jobs:
       - run: npm run lint
       - name: Build & verify security gates
         env:
-          QRIS_PROVIDER: LOCAL_SIMULATOR
-          QRIS_ENV: sandbox
-          QRIS_WEBHOOK_SECRET: ci-prod-gate-webhook-secret
           AUTH_SESSION_SECRET: ci-prod-gate-session-secret
         run: |
           npm run build

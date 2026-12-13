@@ -19,7 +19,7 @@ export type ModulePermission =
   | "SHIFT_RECONCILIATION"
   | "USER_AND_PIN_MANAGEMENT"
   | "SETTLED_VOID_REFUND"
-  | "WEBHOOK_GATEWAY_CONFIG";
+  | "QRIS_LISTENER_CONFIG";
 
 export interface RolePolicy {
   role: Role;
@@ -101,7 +101,7 @@ export const TERAS_RASA_ROLE_MATRIX: Record<Role, RolePolicy> = {
       "SHIFT_RECONCILIATION",
       "USER_AND_PIN_MANAGEMENT",
       "SETTLED_VOID_REFUND",
-      "WEBHOOK_GATEWAY_CONFIG",
+      "QRIS_LISTENER_CONFIG",
     ],
   },
 };

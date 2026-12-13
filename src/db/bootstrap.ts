@@ -15,7 +15,7 @@ import {
   stockMovements,
   users,
 } from "./schema";
-import { buildDynamicQrisString, calculateMdrFee } from "@/lib/qris";
+import { calculateMdrFee } from "@/lib/qris";
 
 const DDL_SQL = `
 CREATE TABLE IF NOT EXISTS cafe_tables (
@@ -480,7 +480,11 @@ async function seedInitialData() {
     await db.insert(menuRecipes).values(recipeRows);
   }
 
-  // 6. Seed Active Shift
+  if (process.env.SEED_DEMO_DATA !== "1") {
+    return;
+  }
+
+  // 6. Optional demo shift & sample orders (only when SEED_DEMO_DATA=1)
   const now = new Date();
   const shiftStart = new Date(now);
   shiftStart.setHours(8, 0, 0, 0);
@@ -630,17 +634,10 @@ async function seedInitialData() {
         .values({
           orderId: createdOrder.id,
           paymentMethod: spec.method,
-          gatewayProvider: spec.method === "QRIS" ? "LOCAL_SIMULATOR" : "MANUAL",
+          gatewayProvider:
+            spec.method === "QRIS" ? "ANDROID_QRIS_LISTENER" : "MANUAL",
           gatewayRefId,
-          qrisString:
-            spec.method === "QRIS"
-              ? buildDynamicQrisString({
-                  orderNumber: spec.orderNumber,
-                  gatewayRefId,
-                  amount: totalAmount,
-                  expiresAt,
-                })
-              : null,
+          qrisString: null,
           grossAmount: totalAmount,
           mdrFee,
           netAmount: totalAmount - mdrFee,
@@ -661,12 +658,12 @@ async function seedInitialData() {
         orderId: createdOrder.id,
         eventType:
           spec.method === "QRIS"
-            ? "WEBHOOK_SETTLED"
+            ? "ANDROID_QRIS_SETTLED"
             : spec.method === "CASH"
               ? "CASH_CONFIRMED"
               : "DEBIT_CONFIRMED",
         actor:
-          spec.method === "QRIS" ? "SYSTEM_WEBHOOK" : "CASHIER:Syahrievl",
+          spec.method === "QRIS" ? "DEVICE:owner-qr-dudi" : "CASHIER:Syahrievl",
         rawPayload: {
           orderNumber: spec.orderNumber,
           method: spec.method,

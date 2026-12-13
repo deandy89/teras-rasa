@@ -42,12 +42,20 @@ const ROLE_TABS: Array<{
 export function RoleGateClient({
   initialRole = "CASHIER",
   nextPath,
+  activeSession = null,
 }: {
   initialRole?: StaffRole;
   nextPath?: string;
+  activeSession?: {
+    name: string;
+    role: StaffRole;
+    primaryRoute: string;
+    label: string;
+  } | null;
 }) {
   const router = useRouter();
   const [selectedRole, setSelectedRole] = useState<StaffRole>(initialRole);
+  const [currentSession, setCurrentSession] = useState(activeSession);
 
   // PIN Login state
   const [profiles, setProfiles] = useState<StaffProfile[]>([]);
@@ -211,6 +219,56 @@ export function RoleGateClient({
               Role Gate Staf &amp; Manajemen
             </p>
           </div>
+
+          {currentSession ? (
+            <div className="mt-4 rounded-xl border border-[#2E6F40]/35 bg-[#2E6F40]/10 p-3.5 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="font-bold text-[#2E6F40]">
+                    Sesi Aktif: {currentSession.name} ({currentSession.label})
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-[#3B281E]/80">
+                    Anda sudah login dan tidak perlu memasukkan ulang PIN/password.
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await fetch("/api/auth/logout", { method: "POST" });
+                    setCurrentSession(null);
+                    router.refresh();
+                  }}
+                  className="rounded-lg border border-[#B83A2D]/40 bg-white px-2.5 py-1 text-[11px] font-semibold text-[#B83A2D] hover:bg-[#B83A2D]/10"
+                >
+                  Keluar / Ganti Akun
+                </button>
+              </div>
+              <div className="mt-2.5 flex flex-wrap gap-2">
+                <Link
+                  href={currentSession.primaryRoute}
+                  className="rounded-lg bg-[#3B281E] px-3 py-1.5 font-bold text-[#FAF6F0] hover:bg-[#2a1c14]"
+                >
+                  Lanjutkan ke {currentSession.label} →
+                </Link>
+                {currentSession.role === "OWNER" ? (
+                  <>
+                    <Link
+                      href="/pos"
+                      className="rounded-lg border border-[#B0894C]/60 bg-[#FAF6F0] px-3 py-1.5 font-semibold text-[#3B281E] hover:border-[#3B281E]"
+                    >
+                      Buka Kasir (POS)
+                    </Link>
+                    <Link
+                      href="/kds"
+                      className="rounded-lg border border-[#B0894C]/60 bg-[#FAF6F0] px-3 py-1.5 font-semibold text-[#3B281E] hover:border-[#3B281E]"
+                    >
+                      Buka Kitchen (KDS)
+                    </Link>
+                  </>
+                ) : null}
+              </div>
+            </div>
+          ) : null}
 
           {/* Role Selector */}
           <div className="mt-5 grid grid-cols-2 gap-2 sm:grid-cols-4">

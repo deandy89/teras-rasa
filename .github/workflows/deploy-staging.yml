@@ -1,4 +1,4 @@
-name: Deploy — Testing / Staging (Sandbox)
+name: Deploy — Testing / Staging
 
 on:
   push:
@@ -25,9 +25,6 @@ jobs:
       - run: npm run lint
       - name: Build & run E2E suite
         env:
-          QRIS_PROVIDER: LOCAL_SIMULATOR
-          QRIS_ENV: sandbox
-          QRIS_WEBHOOK_SECRET: ci-staging-webhook-secret
           AUTH_SESSION_SECRET: ci-staging-session-secret
         run: |
           npm run build

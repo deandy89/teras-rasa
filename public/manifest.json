@@ -1,7 +1,8 @@
 {
   "name": "TERAS RASA — Warisan Nusantara",
   "short_name": "Teras Rasa",
-  "description": "Sistem Pengelolaan Kafe Terpadu: Self-Order QR, POS Kasir, KDS Dapur & Barista, Inventaris, dan Audit QRIS",
+  "version": "0.1.0",
+  "description": "Sistem Pengelolaan Kafe Terpadu v0.1: Self-Order QR, POS Kasir, KDS Dapur & Barista, Inventaris, dan Teras Rasa QRIS Listener",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#F5EFE6",

@@ -3,8 +3,8 @@ Jelaskan perubahan atau fitur yang ditambahkan pada PR ini.
 
 ## Target Environment
 - [ ] `develop` (Developing — fitur harian & integrasi lokal)
-- [ ] `staging` (Testing / QA — uji coba Sandbox Gateway & Staging DB)
-- [ ] `main` (Production — rilis resmi kafe)
+- [ ] `staging` (Testing / QA — uji coba terpadu & Staging DB)
+- [ ] `main` (Production — rilis resmi kafe v0.1)
 
 ## Checklist Verifikasi
 - [ ] `npm run typecheck` lulus

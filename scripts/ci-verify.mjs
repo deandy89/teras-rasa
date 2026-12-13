@@ -7,8 +7,6 @@ import path from "node:path";
 
 const PORT = Number(process.env.CI_TEST_PORT || 3010);
 const BASE = `http://127.0.0.1:${PORT}`;
-const SECRET =
-  process.env.QRIS_WEBHOOK_SECRET || "teras-rasa-heritage-webhook-secret-2026";
 
 function extractCookie(setCookieHeaders, name) {
   for (const h of setCookieHeaders) {
@@ -16,6 +14,13 @@ function extractCookie(setCookieHeaders, name) {
     if (part.startsWith(`${name}=`)) return part;
   }
   return null;
+}
+
+function signListener(secret, tsStr, bodyStr) {
+  return crypto
+    .createHmac("sha256", secret)
+    .update(`${tsStr}.${bodyStr}`, "utf8")
+    .digest("hex");
 }
 
 async function waitForServer(timeoutMs = 25000) {
@@ -33,11 +38,21 @@ async function waitForServer(timeoutMs = 25000) {
 }
 
 async function runSuite() {
-  // 1. Health & Unauthenticated Protection
+  // 1. Health, Version v0.1, Legacy Gateway Removal & Fail-Closed Guards
   const healthRes = await fetch(`${BASE}/api/health`);
   assert.equal(healthRes.status, 200);
   const health = await healthRes.json();
   assert.equal(health.ok, true);
+  assert.equal(health.version, "0.1.0");
+  assert.equal(health.qrisChannel, "ANDROID_QRIS_LISTENER");
+
+  for (const removedRoute of [
+    "/api/webhooks/qris",
+    "/api/sandbox/gateway-callback",
+  ]) {
+    const res = await fetch(`${BASE}${removedRoute}`, { method: "POST" });
+    assert.equal(res.status, 404, `Expected legacy ${removedRoute} to be removed (404)`);
+  }
 
   for (const route of ["/pos", "/kds", "/admin", "/admin/users-pin"]) {
     const res = await fetch(`${BASE}${route}`, { redirect: "manual" });
@@ -48,15 +63,16 @@ async function runSuite() {
     "/api/users",
     "/api/audit/qris",
     "/api/admin/dashboard",
-    "/api/admin/gateway",
     "/api/admin/listener-devices",
+    "/api/admin/listener-devices/pairing",
+    "/api/pos/qris-signals",
     "/api/shifts",
     "/api/orders",
   ]) {
     const res = await fetch(`${BASE}${api}`);
     assert.equal(res.status, 401, `Expected 401 for unauthenticated ${api}`);
   }
-  console.log("PASS [1/8]: Health check & unauthenticated fail-closed guards");
+  console.log("PASS [1/7]: Health v0.1, legacy gateway removed & fail-closed guards");
 
   // 2. Customer Self-Order & Table Isolation
   const orderPage = await fetch(`${BASE}/order/meja-12`);
@@ -99,76 +115,204 @@ async function runSuite() {
   assert.equal(validQrOrderRes.status, 201);
   const qrOrder = await validQrOrderRes.json();
   assert.equal(qrOrder.order.paymentStatus, "PENDING_QRIS");
-  console.log("PASS [2/7]: Customer QR instant session & table isolation");
+  assert.equal(qrOrder.payment.gatewayProvider, "ANDROID_QRIS_LISTENER");
+  console.log("PASS [2/7]: Customer QR instant session, table isolation & PENDING_QRIS");
 
-  // 3. QRIS Webhook Cryptographic Verification, Amount Tampering Guard & Idempotency
-  const badSigRes = await fetch(`${BASE}/api/webhooks/qris`, {
+  // 3. OWNER Device Setup + QRIS Listener HMAC-SHA256, Timestamp & Idempotent Settlement
+  const ownerLogin = await fetch(`${BASE}/api/auth/login`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ identifier: "owner", password: "owner123", expectedRole: "OWNER" }),
+  });
+  assert.equal(ownerLogin.status, 200);
+  const ownerCookie = extractCookie(
+    ownerLogin.headers.getSetCookie(),
+    "teras_staff_session"
+  );
+
+  const regDeviceRes = await fetch(`${BASE}/api/admin/listener-devices`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Cookie: ownerCookie },
     body: JSON.stringify({
-      order_id: qrOrder.order.orderNumber,
-      status_code: "200",
-      gross_amount: String(qrOrder.order.totalAmount),
-      transaction_status: "settlement",
-      signature_key: "invalid-forged-key",
+      deviceId: "owner-qr-dudi",
+      deviceName: "HP Owner Teras",
+      merchantCode: "ID2026TERASRASA",
     }),
   });
-  assert.equal(badSigRes.status, 401);
+  assert.equal(regDeviceRes.status, 201);
+  const listenerSecret = (await regDeviceRes.json()).device.secretKey;
+  assert.ok(listenerSecret && listenerSecret.length >= 32);
 
-  const tamperedAmount = qrOrder.order.totalAmount - 10000;
-  const tamperedSig = crypto
-    .createHash("sha512")
-    .update(`${qrOrder.order.orderNumber}200${tamperedAmount}${SECRET}`)
-    .digest("hex");
-  const mismatchRes = await fetch(`${BASE}/api/webhooks/qris`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      order_id: qrOrder.order.orderNumber,
-      status_code: "200",
-      gross_amount: String(tamperedAmount),
-      transaction_status: "settlement",
-      signature_key: tamperedSig,
-    }),
+  const nowTs = String(Math.floor(Date.now() / 1000));
+  const expiredTs = String(Math.floor(Date.now() / 1000) - 450);
+
+  const mismatchBody = JSON.stringify({
+    device_id: "owner-qr-dudi",
+    notification_hash: "notif-ci-mismatch-001",
+    source_package: "com.gojek.partner",
+    source_app_name: "GoPay Merchant",
+    title: "QRIS Masuk",
+    raw_text: `QRIS masuk Rp ${qrOrder.order.totalAmount - 10000}`,
+    parsed_amount: qrOrder.order.totalAmount - 10000,
+    order_id: qrOrder.order.id,
+    notified_at: new Date().toISOString(),
   });
-  assert.equal(mismatchRes.status, 400, "Amount mismatch must be rejected");
 
-  const validSig = crypto
-    .createHash("sha512")
-    .update(`${qrOrder.order.orderNumber}200${qrOrder.order.totalAmount}${SECRET}`)
-    .digest("hex");
-  const settleRes = await fetch(`${BASE}/api/webhooks/qris`, {
+  // 3a. Expired timestamp -> 401
+  assert.equal(
+    (
+      await fetch(`${BASE}/api/payments/qris-signal`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Device-ID": "owner-qr-dudi",
+          "X-Timestamp": expiredTs,
+          "X-Signature": signListener(listenerSecret, expiredTs, mismatchBody),
+        },
+        body: mismatchBody,
+      })
+    ).status,
+    401
+  );
+
+  // 3b. Unknown device -> 401
+  assert.equal(
+    (
+      await fetch(`${BASE}/api/payments/qris-signal`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Device-ID": "unknown-device",
+          "X-Timestamp": nowTs,
+          "X-Signature": signListener(listenerSecret, nowTs, mismatchBody),
+        },
+        body: mismatchBody,
+      })
+    ).status,
+    401
+  );
+
+  // 3c. Invalid HMAC signature -> 401
+  assert.equal(
+    (
+      await fetch(`${BASE}/api/payments/qris-signal`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Device-ID": "owner-qr-dudi",
+          "X-Timestamp": nowTs,
+          "X-Signature": "0".repeat(64),
+        },
+        body: mismatchBody,
+      })
+    ).status,
+    401
+  );
+
+  // 3d. Amount mismatch logged cleanly without settling
+  const mismatchRes = await fetch(`${BASE}/api/payments/qris-signal`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      order_id: qrOrder.order.orderNumber,
-      status_code: "200",
-      gross_amount: String(qrOrder.order.totalAmount),
-      transaction_status: "settlement",
-      transaction_id: qrOrder.payment.gatewayRefId,
-      signature_key: validSig,
-    }),
+    headers: {
+      "Content-Type": "application/json",
+      "X-Device-ID": "owner-qr-dudi",
+      "X-Timestamp": nowTs,
+      "X-Signature": signListener(listenerSecret, nowTs, mismatchBody),
+    },
+    body: mismatchBody,
+  });
+  assert.equal(mismatchRes.status, 200);
+  const mismatchJson = await mismatchRes.json();
+  assert.equal(mismatchJson.matched, false);
+  assert.equal(mismatchJson.matchStatus, "AMOUNT_MISMATCH");
+
+  // 3e. Exact-amount PENDING_QRIS auto-matching settles order & deducts stock
+  const settlePayloadObj = {
+    device_id: "owner-qr-dudi",
+    notification_hash: "notif-ci-match-001",
+    source_package: "com.gojek.partner",
+    source_app_name: "GoPay Merchant",
+    title: "Pembayaran QRIS Masuk",
+    raw_text: `QRIS masuk Rp ${qrOrder.order.totalAmount}`,
+    parsed_amount: qrOrder.order.totalAmount,
+    notified_at: new Date().toISOString(),
+    gateway_ref_id: "BRI-RRN-20261213-001",
+  };
+  const settleRawBody = JSON.stringify(settlePayloadObj);
+
+  const settleRes = await fetch(`${BASE}/api/payments/qris-signal`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Device-ID": "owner-qr-dudi",
+      "X-Timestamp": nowTs,
+      "X-Signature": signListener(listenerSecret, nowTs, settleRawBody),
+    },
+    body: settleRawBody,
   });
   assert.equal(settleRes.status, 200);
-  assert.equal((await settleRes.json()).paymentStatus, "PAID");
+  const settleJson = await settleRes.json();
+  assert.equal(settleJson.ok, true);
+  assert.equal(settleJson.deduplicated, false);
+  assert.equal(settleJson.matched, true);
+  assert.equal(settleJson.matchStatus, "MATCHED");
+  assert.equal(settleJson.orderId, qrOrder.order.id);
+  assert.ok(settleJson.paymentId);
 
-  const dupRes = await fetch(`${BASE}/api/webhooks/qris`, {
+  // 3f. Duplicate notification_hash -> 200 deduplicated
+  const dupHashRes = await fetch(`${BASE}/api/payments/qris-signal`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      order_id: qrOrder.order.orderNumber,
-      status_code: "200",
-      gross_amount: String(qrOrder.order.totalAmount),
-      transaction_status: "settlement",
-      transaction_id: qrOrder.payment.gatewayRefId,
-      signature_key: validSig,
-    }),
+    headers: {
+      "Content-Type": "application/json",
+      "X-Device-ID": "owner-qr-dudi",
+      "X-Timestamp": nowTs,
+      "X-Signature": signListener(listenerSecret, nowTs, settleRawBody),
+    },
+    body: settleRawBody,
   });
-  assert.equal(dupRes.status, 200);
-  assert.equal((await dupRes.json()).idempotent, true);
-  console.log("PASS [3/7]: QRIS SHA-512 webhook, amount match & idempotency");
+  assert.equal(dupHashRes.status, 200);
+  assert.equal((await dupHashRes.json()).deduplicated, true);
 
-  // 4. PIN Lockout & CASHIER RBAC
+  // 3g. Duplicate gateway_ref_id with new hash -> 200 deduplicated
+  const dupGwBody = JSON.stringify({
+    ...settlePayloadObj,
+    notification_hash: "notif-ci-match-002",
+  });
+  const dupGwRes = await fetch(`${BASE}/api/payments/qris-signal`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Device-ID": "owner-qr-dudi",
+      "X-Timestamp": nowTs,
+      "X-Signature": signListener(listenerSecret, nowTs, dupGwBody),
+    },
+    body: dupGwBody,
+  });
+  assert.equal(dupGwRes.status, 200);
+  assert.equal((await dupGwRes.json()).deduplicated, true);
+
+  // 3h. Unmatched amount logged cleanly as UNMATCHED
+  const unmatchedBody = JSON.stringify({
+    ...settlePayloadObj,
+    notification_hash: "notif-ci-unmatched-003",
+    gateway_ref_id: "BRI-RRN-UNMATCHED-003",
+    parsed_amount: 77777,
+    raw_text: "QRIS masuk Rp 77777",
+  });
+  const unmatchedRes = await fetch(`${BASE}/api/payments/qris-signal`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Device-ID": "owner-qr-dudi",
+      "X-Timestamp": nowTs,
+      "X-Signature": signListener(listenerSecret, nowTs, unmatchedBody),
+    },
+    body: unmatchedBody,
+  });
+  assert.equal(unmatchedRes.status, 200);
+  assert.equal((await unmatchedRes.json()).matchStatus, "UNMATCHED");
+  console.log("PASS [3/7]: QRIS Listener HMAC-SHA256, exact matching, UNMATCHED log & idempotency");
+
+  // 4. PIN Lockout & CASHIER RBAC (+ POS signal log read, Admin config blocked)
   for (let i = 1; i <= 5; i++) {
     const fail = await fetch(`${BASE}/api/auth/pin-login`, {
       method: "POST",
@@ -190,7 +334,44 @@ async function runSuite() {
   );
   assert.equal((await fetch(`${BASE}/pos`, { headers: { Cookie: cashierCookie } })).status, 200);
   assert.equal((await fetch(`${BASE}/api/users`, { headers: { Cookie: cashierCookie } })).status, 403);
-  console.log("PASS [4/7]: PIN rate-limit lockout & CASHIER RBAC enforcement");
+  assert.equal(
+    (await fetch(`${BASE}/api/admin/listener-devices`, { headers: { Cookie: cashierCookie } })).status,
+    403
+  );
+  assert.equal(
+    (
+      await fetch(`${BASE}/api/admin/listener-devices/pairing`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: cashierCookie },
+        body: JSON.stringify({ deviceId: "owner-qr-dudi" }),
+      })
+    ).status,
+    403
+  );
+  const posSignalsRes = await fetch(`${BASE}/api/pos/qris-signals`, {
+    headers: { Cookie: cashierCookie },
+  });
+  assert.equal(posSignalsRes.status, 200);
+  const posSignalsJson = await posSignalsRes.json();
+  assert.ok(posSignalsJson.signals.some((s) => s.matchStatus === "MATCHED"));
+  assert.ok(posSignalsJson.signals.some((s) => s.matchStatus === "UNMATCHED"));
+
+  const posUnpaidRes = await fetch(`${BASE}/api/orders?view=pos_unpaid`, {
+    headers: { Cookie: cashierCookie },
+  });
+  assert.equal(posUnpaidRes.status, 200);
+  const posUnpaidJson = await posUnpaidRes.json();
+  assert.equal(
+    posUnpaidJson.orders.some((o) => o.id === qrOrder.order.id),
+    false,
+    "Settled QRIS order must no longer remain in pos_unpaid"
+  );
+  assert.equal(
+    posUnpaidJson.orders.some((o) => o.orderNumber === "TR-1025"),
+    false,
+    "Production DB must not seed dummy unpaid order TR-1025"
+  );
+  console.log("PASS [4/7]: PIN lockout, CASHIER RBAC & POS listener signal feed");
 
   // 5. KITCHEN PIN & KDS Workflow
   const kitchenLogin = await fetch(`${BASE}/api/auth/pin-login`, {
@@ -204,6 +385,19 @@ async function runSuite() {
     "teras_staff_session"
   );
   assert.equal((await fetch(`${BASE}/kds`, { headers: { Cookie: kitchenCookie } })).status, 200);
+  const kdsRes = await fetch(`${BASE}/api/orders?view=kds`, {
+    headers: { Cookie: kitchenCookie },
+  });
+  assert.equal(kdsRes.status, 200);
+  const kdsJson = await kdsRes.json();
+  const settledKdsOrder = kdsJson.orders.find((o) => o.id === qrOrder.order.id);
+  assert.ok(settledKdsOrder, "Settled QRIS order must appear in KDS");
+  assert.equal(settledKdsOrder.paymentStatus, "PAID");
+  assert.equal(
+    kdsJson.orders.some((o) => o.orderNumber === "TR-1022"),
+    false,
+    "Production DB must not seed dummy KDS orders"
+  );
   const adv = await fetch(`${BASE}/api/orders/${qrOrder.order.id}`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json", Cookie: kitchenCookie },
@@ -233,23 +427,117 @@ async function runSuite() {
     await fetch(`${BASE}/api/admin/dashboard`, { headers: { Cookie: managerCookie } })
   ).json();
   assert.equal(mgrDash.ownerAuditRestricted, true);
-  assert.equal((await fetch(`${BASE}/api/admin/gateway`, { headers: { Cookie: managerCookie } })).status, 403);
-  console.log("PASS [6/7]: MANAGER report access & Owner-only secret guard");
-
-  // 7. OWNER Full Access, Gateway Diagnostics & Instant Offboarding
-  const ownerLogin = await fetch(`${BASE}/api/auth/login`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ identifier: "owner", password: "owner123", expectedRole: "OWNER" }),
-  });
-  assert.equal(ownerLogin.status, 200);
-  const ownerCookie = extractCookie(
-    ownerLogin.headers.getSetCookie(),
-    "teras_staff_session"
+  assert.equal(
+    (await fetch(`${BASE}/api/admin/listener-devices`, { headers: { Cookie: managerCookie } })).status,
+    403
   );
-  assert.equal((await fetch(`${BASE}/api/admin/gateway`, { headers: { Cookie: ownerCookie } })).status, 200);
+  assert.equal(
+    (
+      await fetch(`${BASE}/api/admin/listener-devices/pairing`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: managerCookie },
+        body: JSON.stringify({ deviceId: "owner-qr-dudi" }),
+      })
+    ).status,
+    403
+  );
+  console.log("PASS [6/7]: MANAGER report access & Owner-only listener guard");
+
+  // 7. OWNER Audit, Device Diagnostics, Device Disable (403) & Instant Offboarding
+  assert.equal(
+    (await fetch(`${BASE}/api/admin/gateway`, { headers: { Cookie: ownerCookie } })).status,
+    404
+  );
   assert.equal((await fetch(`${BASE}/admin/users-pin`, { headers: { Cookie: ownerCookie } })).status, 200);
 
+  const ownerDashJson = await (
+    await fetch(`${BASE}/api/admin/dashboard`, { headers: { Cookie: ownerCookie } })
+  ).json();
+  assert.equal(
+    ownerDashJson.kpis.totalTransactions,
+    1,
+    "Expected strictly 1 real settled transaction without dummy data"
+  );
+
+  const devicesState = await (
+    await fetch(`${BASE}/api/admin/listener-devices`, { headers: { Cookie: ownerCookie } })
+  ).json();
+  assert.equal(devicesState.systemConfig.appVersion, "0.1.0");
+  const registeredDev = devicesState.devices.find((d) => d.deviceId === "owner-qr-dudi");
+  assert.ok(registeredDev?.lastSeenAt, "Expected lastSeenAt to be populated");
+  assert.ok(
+    devicesState.signals.some(
+      (s) => s.orderId === qrOrder.order.id && s.matchStatus === "MATCHED"
+    )
+  );
+  assert.ok(devicesState.signals.some((s) => s.matchStatus === "UNMATCHED"));
+
+  const auditRes = await (
+    await fetch(`${BASE}/api/audit/qris`, { headers: { Cookie: ownerCookie } })
+  ).json();
+  const auditRows = Object.values(auditRes).find((v) => Array.isArray(v));
+  assert.ok(Array.isArray(auditRows));
+  const settledAuditRow = auditRows.find(
+    (r) =>
+      (r.orderId === qrOrder.order.id ||
+        r.orderNumber === qrOrder.order.orderNumber) &&
+      r.status === "SETTLED"
+  );
+  assert.ok(settledAuditRow, "Expected settled QRIS payment in /api/audit/qris");
+  assert.equal(settledAuditRow.paymentMethod, "QRIS");
+  assert.equal(settledAuditRow.gatewayProvider, "ANDROID_QRIS_LISTENER");
+
+  // Owner QR Pairing endpoint returns exact JSON payload with no-store & audits without secretKey
+  const pairingRes = await fetch(`${BASE}/api/admin/listener-devices/pairing`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Cookie: ownerCookie },
+    body: JSON.stringify({ deviceId: "owner-qr-dudi" }),
+  });
+  assert.equal(pairingRes.status, 200);
+  assert.ok(pairingRes.headers.get("cache-control")?.includes("no-store"));
+  const pairingJson = await pairingRes.json();
+  assert.equal(pairingJson.pairingPayload.app, "terasrasa-qris-listener");
+  assert.equal(pairingJson.pairingPayload.v, 1);
+  assert.equal(pairingJson.pairingPayload.deviceId, "owner-qr-dudi");
+  assert.equal(pairingJson.pairingPayload.secretKey, listenerSecret);
+  assert.ok(pairingJson.pairingPayload.baseUrl.startsWith("http"));
+
+  const postPairingAudit = await (
+    await fetch(`${BASE}/api/audit/qris`, { headers: { Cookie: ownerCookie } })
+  ).json();
+  const pairingAccessLog = postPairingAudit.accessAuditLogs.find(
+    (l) => l.action === "QRIS_LISTENER_PAIRING_OPENED"
+  );
+  assert.ok(pairingAccessLog, "Expected access audit entry for QR pairing");
+  assert.equal(
+    JSON.stringify(pairingAccessLog).includes(listenerSecret),
+    false,
+    "Secret key must never be logged into access_audit_logs"
+  );
+
+  // Disabled device is rejected with 403
+  await fetch(`${BASE}/api/admin/listener-devices`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json", Cookie: ownerCookie },
+    body: JSON.stringify({ deviceId: "owner-qr-dudi", isActive: false }),
+  });
+  assert.equal(
+    (
+      await fetch(`${BASE}/api/payments/qris-signal`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Device-ID": "owner-qr-dudi",
+          "X-Timestamp": nowTs,
+          "X-Signature": signListener(listenerSecret, nowTs, settleRawBody),
+        },
+        body: settleRawBody,
+      })
+    ).status,
+    403
+  );
+
+  // Instant offboarding test
   const createdUser = await (
     await fetch(`${BASE}/api/users`, {
       method: "POST",
@@ -271,246 +559,7 @@ async function runSuite() {
     body: JSON.stringify({ isActive: false }),
   });
   assert.equal((await fetch(`${BASE}/api/auth/me`, { headers: { Cookie: ciCookie } })).status, 401);
-  console.log("PASS [7/8]: OWNER Gateway diagnostics & instant offboarding");
-
-  // 8. Android QRIS Listener Device Auth, HMAC-SHA256, Idempotency & Settlement
-  assert.equal(
-    (await fetch(`${BASE}/api/admin/listener-devices`, { headers: { Cookie: managerCookie } })).status,
-    403
-  );
-
-  const regDeviceRes = await fetch(`${BASE}/api/admin/listener-devices`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Cookie: ownerCookie },
-    body: JSON.stringify({
-      deviceId: "android-bridge-ci-01",
-      deviceName: "HP Kasir Teras 1",
-      merchantCode: "ID2026TERASRASA",
-    }),
-  });
-  assert.equal(regDeviceRes.status, 201);
-  const regDeviceJson = await regDeviceRes.json();
-  const listenerSecret = regDeviceJson.device.secretKey;
-  assert.ok(listenerSecret && listenerSecret.length >= 32);
-
-  const qrisBridgeOrderRes = await fetch(`${BASE}/api/orders`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Cookie: tableCookie },
-    body: JSON.stringify({
-      tableNumber: "Meja 12",
-      customerName: "Listener Test",
-      orderSource: "QR_SELF_ORDER",
-      paymentMethod: "QRIS",
-      items: [{ menuItemId: kopi.id, quantity: 2 }],
-    }),
-  });
-  assert.equal(qrisBridgeOrderRes.status, 201);
-  const qrisBridgeOrder = await qrisBridgeOrderRes.json();
-
-  const signalPayloadObj = {
-    device_id: "android-bridge-ci-01",
-    notification_hash: "notif-hash-ci-unique-0001",
-    source_package: "com.gojek.partner",
-    source_app_name: "GoPay Merchant",
-    title: "Pembayaran QRIS Masuk",
-    raw_text: `Pembayaran QRIS diterima sebesar Rp ${qrisBridgeOrder.order.totalAmount}`,
-    parsed_amount: qrisBridgeOrder.order.totalAmount,
-    notified_at: new Date().toISOString(),
-    gateway_ref_id: "BRI-RRN-20261206-001",
-  };
-  const signalRawBody = JSON.stringify(signalPayloadObj);
-
-  const signListener = (tsStr, bodyStr, secret = listenerSecret) =>
-    crypto
-      .createHmac("sha256", secret)
-      .update(`${tsStr}.${bodyStr}`, "utf8")
-      .digest("hex");
-
-  // 8a. Reject expired timestamp (> 300s)
-  const expiredTs = String(Math.floor(Date.now() / 1000) - 450);
-  assert.equal(
-    (
-      await fetch(`${BASE}/api/payments/qris-signal`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "X-Device-ID": "android-bridge-ci-01",
-          "X-Timestamp": expiredTs,
-          "X-Signature": signListener(expiredTs, signalRawBody),
-        },
-        body: signalRawBody,
-      })
-    ).status,
-    401
-  );
-
-  // 8b. Reject unknown device & invalid HMAC
-  const nowTs = String(Math.floor(Date.now() / 1000));
-  assert.equal(
-    (
-      await fetch(`${BASE}/api/payments/qris-signal`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "X-Device-ID": "unknown-device",
-          "X-Timestamp": nowTs,
-          "X-Signature": signListener(nowTs, signalRawBody),
-        },
-        body: signalRawBody,
-      })
-    ).status,
-    401
-  );
-  assert.equal(
-    (
-      await fetch(`${BASE}/api/payments/qris-signal`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "X-Device-ID": "android-bridge-ci-01",
-          "X-Timestamp": nowTs,
-          "X-Signature": "0".repeat(64),
-        },
-        body: signalRawBody,
-      })
-    ).status,
-    401
-  );
-
-  // 8c. Valid signed signal settles PENDING_QRIS order
-  const validSignalRes = await fetch(`${BASE}/api/payments/qris-signal`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "X-Device-ID": "android-bridge-ci-01",
-      "X-Timestamp": nowTs,
-      "X-Signature": signListener(nowTs, signalRawBody),
-    },
-    body: signalRawBody,
-  });
-  assert.equal(validSignalRes.status, 200);
-  const validSignalJson = await validSignalRes.json();
-  assert.equal(validSignalJson.ok, true);
-  assert.equal(validSignalJson.deduplicated, false);
-  assert.equal(validSignalJson.matched, true);
-  assert.equal(validSignalJson.matchStatus, "MATCHED");
-  assert.equal(validSignalJson.orderId, qrisBridgeOrder.order.id);
-  assert.ok(validSignalJson.paymentId);
-
-  // 8d. Replay with same notification_hash -> 200 deduplicated
-  const dupHashRes = await fetch(`${BASE}/api/payments/qris-signal`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "X-Device-ID": "android-bridge-ci-01",
-      "X-Timestamp": nowTs,
-      "X-Signature": signListener(nowTs, signalRawBody),
-    },
-    body: signalRawBody,
-  });
-  assert.equal(dupHashRes.status, 200);
-  const dupHashJson = await dupHashRes.json();
-  assert.equal(dupHashJson.deduplicated, true);
-
-  // 8e. Replay with new notification_hash but same gateway_ref_id -> 200 deduplicated
-  const dupGatewayBody = JSON.stringify({
-    ...signalPayloadObj,
-    notification_hash: "notif-hash-ci-unique-0002",
-  });
-  const dupGwRes = await fetch(`${BASE}/api/payments/qris-signal`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "X-Device-ID": "android-bridge-ci-01",
-      "X-Timestamp": nowTs,
-      "X-Signature": signListener(nowTs, dupGatewayBody),
-    },
-    body: dupGatewayBody,
-  });
-  assert.equal(dupGwRes.status, 200);
-  const dupGwJson = await dupGwRes.json();
-  assert.equal(dupGwJson.deduplicated, true);
-
-  // 8f. Unmatched amount logs UNMATCHED without touching payments
-  const unmatchedBody = JSON.stringify({
-    ...signalPayloadObj,
-    notification_hash: "notif-hash-ci-unique-0003",
-    gateway_ref_id: "BRI-RRN-UNMATCHED-999",
-    parsed_amount: 77777,
-    raw_text: "QRIS diterima Rp 77777",
-  });
-  const unmatchedRes = await fetch(`${BASE}/api/payments/qris-signal`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "X-Device-ID": "android-bridge-ci-01",
-      "X-Timestamp": nowTs,
-      "X-Signature": signListener(nowTs, unmatchedBody),
-    },
-    body: unmatchedBody,
-  });
-  assert.equal(unmatchedRes.status, 200);
-  const unmatchedJson = await unmatchedRes.json();
-  assert.equal(unmatchedJson.matched, false);
-  assert.equal(unmatchedJson.matchStatus, "UNMATCHED");
-
-  // 8g. Verify last_seen_at updated and QRIS audit record uses QRIS + ANDROID_QRIS_LISTENER
-  const devicesState = await (
-    await fetch(`${BASE}/api/admin/listener-devices`, { headers: { Cookie: ownerCookie } })
-  ).json();
-  const ciDevice = devicesState.devices.find((d) => d.deviceId === "android-bridge-ci-01");
-  assert.ok(ciDevice?.lastSeenAt, "Expected lastSeenAt to be populated");
-  assert.ok(
-    devicesState.signals.some(
-      (s) => s.orderId === qrisBridgeOrder.order.id && s.matchStatus === "MATCHED"
-    ),
-    "Expected MATCHED entry in qris_signal_logs"
-  );
-  assert.ok(
-    devicesState.signals.some((s) => s.matchStatus === "UNMATCHED"),
-    "Expected UNMATCHED entry in qris_signal_logs"
-  );
-
-  const auditRes = await (
-    await fetch(`${BASE}/api/audit/qris`, { headers: { Cookie: ownerCookie } })
-  ).json();
-  const auditRows = Object.values(auditRes).find((v) => Array.isArray(v));
-  assert.ok(
-    Array.isArray(auditRows),
-    `Expected array in /api/audit/qris response, got keys: ${Object.keys(auditRes).join(",")}`
-  );
-  const settledAuditRow = auditRows.find(
-    (r) =>
-      (r.orderId === qrisBridgeOrder.order.id ||
-        r.orderNumber === qrisBridgeOrder.order.orderNumber) &&
-      r.status === "SETTLED"
-  );
-  assert.ok(settledAuditRow, "Expected settled QRIS payment in /api/audit/qris");
-  assert.equal(settledAuditRow.paymentMethod, "QRIS");
-  assert.equal(settledAuditRow.gatewayProvider, "ANDROID_QRIS_LISTENER");
-
-  // 8h. Disabled device is rejected with 403
-  await fetch(`${BASE}/api/admin/listener-devices`, {
-    method: "PATCH",
-    headers: { "Content-Type": "application/json", Cookie: ownerCookie },
-    body: JSON.stringify({ deviceId: "android-bridge-ci-01", isActive: false }),
-  });
-  assert.equal(
-    (
-      await fetch(`${BASE}/api/payments/qris-signal`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "X-Device-ID": "android-bridge-ci-01",
-          "X-Timestamp": nowTs,
-          "X-Signature": signListener(nowTs, signalRawBody),
-        },
-        body: signalRawBody,
-      })
-    ).status,
-    403
-  );
-  console.log("PASS [8/8]: Android QRIS Listener HMAC, idempotency, settlement & device toggle");
+  console.log("PASS [7/7]: OWNER Audit, QRIS Listener toggle & instant offboarding");
 }
 
 async function main() {
@@ -530,9 +579,6 @@ async function main() {
         PORT: String(PORT),
         USE_EMBEDDED_TEST_DB: "1",
         PGLITE_DATA_DIR: tempDbDir,
-        QRIS_PROVIDER: "LOCAL_SIMULATOR",
-        IPAYMU_VA: "",
-        IPAYMU_API_KEY: "",
       },
     }
   );

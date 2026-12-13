@@ -37,16 +37,10 @@ jobs:
 
       - name: Production build (embedded test mode)
         env:
-          QRIS_PROVIDER: LOCAL_SIMULATOR
-          QRIS_ENV: sandbox
-          QRIS_WEBHOOK_SECRET: ci-test-webhook-secret
           AUTH_SESSION_SECRET: ci-test-session-secret
         run: npm run build
 
       - name: Run E2E Functional & RBAC Security Suite
         env:
-          QRIS_PROVIDER: LOCAL_SIMULATOR
-          QRIS_ENV: sandbox
-          QRIS_WEBHOOK_SECRET: ci-test-webhook-secret
           AUTH_SESSION_SECRET: ci-test-session-secret
         run: npm run test:e2e

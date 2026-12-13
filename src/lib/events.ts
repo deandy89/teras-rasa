@@ -2,6 +2,7 @@ export type RealtimeEventType =
   | "ORDER_CREATED"
   | "ORDER_UPDATED"
   | "PAYMENT_SETTLED"
+  | "QRIS_SIGNAL_LOGGED"
   | "STOCK_UPDATED"
   | "MENU_UPDATED"
   | "SHIFT_UPDATED";

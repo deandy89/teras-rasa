@@ -1,10 +1,12 @@
 import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
-import { desc, eq } from "drizzle-orm";
-import { getDb } from "@/db";
+import { and, desc, eq, ne } from "drizzle-orm";
+import { getDb, isExternalPostgres } from "@/db";
 import { ensureDbReady } from "@/db/bootstrap";
-import { qrisListenerDevices, qrisSignalLogs } from "@/db/schema";
+import { orders, qrisListenerDevices, qrisSignalLogs } from "@/db/schema";
 import { assertStaffPermission, recordAccessAudit } from "@/lib/auth";
+import { getStaticMerchantQrisPayload } from "@/lib/qris";
+import { APP_VERSION } from "@/lib/version";
 
 export const dynamic = "force-dynamic";
 
@@ -13,9 +15,9 @@ function maskSecret(secret: string): string {
   return `${secret.slice(0, 4)}...${secret.slice(-4)}`;
 }
 
-export async function GET() {
+export async function GET(request: NextRequest) {
   const guard = await assertStaffPermission(
-    "WEBHOOK_GATEWAY_CONFIG",
+    "QRIS_LISTENER_CONFIG",
     "/api/admin/listener-devices"
   );
   if (!guard.ok) return guard.response;
@@ -23,7 +25,11 @@ export async function GET() {
   await ensureDbReady();
   const db = getDb();
 
-  const [devices, signals] = await Promise.all([
+  const url = new URL(request.url);
+  const appBase =
+    process.env.NEXT_PUBLIC_APP_URL?.trim() || `${url.protocol}//${url.host}`;
+
+  const [devices, signals, recentOrders, pendingQrisOrders] = await Promise.all([
     db
       .select()
       .from(qrisListenerDevices)
@@ -37,6 +43,7 @@ export async function GET() {
         sourcePackage: qrisSignalLogs.sourcePackage,
         sourceAppName: qrisSignalLogs.sourceAppName,
         title: qrisSignalLogs.title,
+        rawText: qrisSignalLogs.rawText,
         parsedAmount: qrisSignalLogs.parsedAmount,
         notifiedAt: qrisSignalLogs.notifiedAt,
         orderId: qrisSignalLogs.orderId,
@@ -47,9 +54,41 @@ export async function GET() {
       .from(qrisSignalLogs)
       .orderBy(desc(qrisSignalLogs.createdAt))
       .limit(50),
+    db
+      .select({
+        id: orders.id,
+        orderNumber: orders.orderNumber,
+        tableNumber: orders.tableNumber,
+      })
+      .from(orders)
+      .orderBy(desc(orders.createdAt))
+      .limit(200),
+    db
+      .select({ id: orders.id })
+      .from(orders)
+      .where(
+        and(
+          eq(orders.paymentStatus, "PENDING_QRIS"),
+          ne(orders.orderStatus, "BATAL")
+        )
+      ),
   ]);
 
+  const orderMap = new Map(recentOrders.map((o) => [o.id, o]));
+
   return NextResponse.json({
+    systemConfig: {
+      appVersion: APP_VERSION,
+      qrisChannel: "ANDROID_QRIS_LISTENER",
+      qrisSignalEndpoint: `${appBase.replace(/\/$/, "")}/api/payments/qris-signal`,
+      databaseMode: isExternalPostgres()
+        ? "EXTERNAL_POSTGRES"
+        : "EMBEDDED_PGLITE",
+      hasStaticQrisPayload: Boolean(getStaticMerchantQrisPayload()),
+      hasDatabaseUrl: Boolean(process.env.DATABASE_URL?.trim()),
+      hasSessionSecret: Boolean(process.env.AUTH_SESSION_SECRET?.trim()),
+      pendingQrisCount: pendingQrisOrders.length,
+    },
     devices: devices.map((d) => ({
       id: d.id,
       deviceId: d.deviceId,
@@ -60,13 +99,17 @@ export async function GET() {
       createdAt: d.createdAt,
       secretPreview: maskSecret(d.secretKey),
     })),
-    signals,
+    signals: signals.map((s) => ({
+      ...s,
+      orderNumber: s.orderId ? orderMap.get(s.orderId)?.orderNumber ?? null : null,
+      tableNumber: s.orderId ? orderMap.get(s.orderId)?.tableNumber ?? null : null,
+    })),
   });
 }
 
 export async function POST(request: NextRequest) {
   const guard = await assertStaffPermission(
-    "WEBHOOK_GATEWAY_CONFIG",
+    "QRIS_LISTENER_CONFIG",
     "/api/admin/listener-devices"
   );
   if (!guard.ok) return guard.response;
@@ -152,7 +195,7 @@ export async function POST(request: NextRequest) {
 
 export async function PATCH(request: NextRequest) {
   const guard = await assertStaffPermission(
-    "WEBHOOK_GATEWAY_CONFIG",
+    "QRIS_LISTENER_CONFIG",
     "/api/admin/listener-devices"
   );
   if (!guard.ok) return guard.response;
