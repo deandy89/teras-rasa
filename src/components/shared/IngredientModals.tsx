@@ -11,6 +11,7 @@ import {
   getCompatibleUsageUnits,
   getPrimaryStockUnitForFamily,
   getUnitFamily,
+  normalizeUnit,
   STOCK_UNIT_OPTIONS,
   type UnitFamily,
 } from "@/lib/units";
@@ -302,7 +303,7 @@ function EditIngredientFormBody({
   onSaved: () => Promise<void> | void;
 }) {
   const [name, setName] = useState(ingredient.name);
-  const [unit, setUnit] = useState(ingredient.unit);
+  const [unit, setUnit] = useState(normalizeUnit(ingredient.unit));
   const [currentStock, setCurrentStock] = useState(
     String(ingredient.currentStock)
   );
@@ -625,13 +626,18 @@ function RestockFormBody({
   onClose: () => void;
   onSaved: () => Promise<void> | void;
 }) {
-  const compatible = getCompatibleUsageUnits(target.unit);
+  const normalizedTargetUnit = normalizeUnit(target.unit);
+  const compatible = getCompatibleUsageUnits(normalizedTargetUnit);
   // Put the ingredient's primary stock unit first (e.g. kg or liter first for restocking)
   const orderedUnits = [...compatible].sort((a, b) =>
-    a.value === target.unit ? -1 : b.value === target.unit ? 1 : 0
+    a.value === normalizedTargetUnit
+      ? -1
+      : b.value === normalizedTargetUnit
+        ? 1
+        : 0
   );
 
-  const [inputUnit, setInputUnit] = useState(target.unit);
+  const [inputUnit, setInputUnit] = useState(normalizedTargetUnit);
   const [deltaInput, setDeltaInput] = useState(
     target.unit === "kg" || target.unit === "liter" ? "1" : "25"
   );

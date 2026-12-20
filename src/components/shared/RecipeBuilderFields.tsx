@@ -6,6 +6,7 @@ import {
   formatQty,
   getCompatibleUsageUnits,
   getDefaultRecipeUnit,
+  normalizeUnit,
 } from "@/lib/units";
 
 export interface RecipeDraftItem {
@@ -83,12 +84,13 @@ export function RecipeBuilderFields({
         <div className="mt-2.5 space-y-2">
           {recipes.map((r, idx) => {
             const ing = ingMap.get(r.ingredientId);
-            const stockUnit = ing?.unit ?? "pcs";
+            const stockUnit = normalizeUnit(ing?.unit ?? "pcs");
             const unitOptions = getCompatibleUsageUnits(stockUnit);
+            const normalizedUsage = normalizeUnit(r.usageUnit || "");
             const activeUsageUnit = unitOptions.some(
-              (u) => u.value === r.usageUnit
+              (u) => u.value === normalizedUsage
             )
-              ? r.usageUnit
+              ? normalizedUsage
               : getDefaultRecipeUnit(stockUnit);
 
             let convertedStock = 0;
