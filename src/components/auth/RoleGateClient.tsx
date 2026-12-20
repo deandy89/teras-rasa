@@ -17,7 +17,7 @@ import {
   UserCog,
 } from "lucide-react";
 import { CornerOrnaments } from "@/components/heritage/HeritageUI";
-import type { StaffRole } from "@/types/rbac";
+import { isRouteAllowedForRole, type StaffRole } from "@/types/rbac";
 
 interface StaffProfile {
   id: string;
@@ -138,7 +138,11 @@ export function RoleGateClient({
       }
 
       const target =
-        nextPath && nextPath.startsWith("/") ? nextPath : json.redirectTo;
+        nextPath &&
+        nextPath.startsWith("/") &&
+        isRouteAllowedForRole(selectedRole, nextPath)
+          ? nextPath
+          : json.redirectTo;
       router.push(target);
       router.refresh();
     } catch {
@@ -175,7 +179,11 @@ export function RoleGateClient({
       }
 
       const target =
-        nextPath && nextPath.startsWith("/") ? nextPath : json.redirectTo;
+        nextPath &&
+        nextPath.startsWith("/") &&
+        isRouteAllowedForRole(selectedRole, nextPath)
+          ? nextPath
+          : json.redirectTo;
       router.push(target);
       router.refresh();
     } catch {

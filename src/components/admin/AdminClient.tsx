@@ -1186,22 +1186,6 @@ export function AdminClient({
             <Lock className="h-3.5 w-3.5 text-[#B0894C]" />
             Kunci Layar / Keluar
           </button>
-          {isOwner ? (
-            <div className="flex gap-2 pt-1">
-              <Link
-                href="/pos"
-                className="flex-1 rounded-lg border border-[#B0894C]/50 py-1.5 text-center font-semibold text-[#FAF6F0] hover:bg-[#4A3327]"
-              >
-                POS
-              </Link>
-              <Link
-                href="/kds"
-                className="flex-1 rounded-lg border border-[#B0894C]/50 py-1.5 text-center font-semibold text-[#FAF6F0] hover:bg-[#4A3327]"
-              >
-                KDS
-              </Link>
-            </div>
-          ) : null}
         </div>
       </aside>
 
@@ -1229,22 +1213,6 @@ export function AdminClient({
                 <ArrowLeft className="h-3.5 w-3.5" />
                 {isOwner ? "Kembali ke Dashboard Owner" : "Kembali ke Dashboard"}
               </button>
-            ) : null}
-            {isOwner ? (
-              <div className="flex items-center gap-2">
-                <Link
-                  href="/pos"
-                  className="rounded-xl border border-[#3B281E] bg-[#FAF6F0] px-3 py-2 text-xs font-bold text-[#3B281E] hover:bg-[#EFE4D4]"
-                >
-                  Kasir (POS) →
-                </Link>
-                <Link
-                  href="/kds"
-                  className="rounded-xl border border-[#B0894C] bg-[#3B281E] px-3 py-2 text-xs font-bold text-[#FAF6F0] hover:bg-[#2a1c14]"
-                >
-                  Kitchen (KDS) →
-                </Link>
-              </div>
             ) : null}
             <div className="flex items-center gap-2 rounded-xl border border-[#E5D9C7] bg-[#FAF6F0] px-3 py-2 text-xs">
               <Calendar className="h-4 w-4 text-[#B0894C]" />

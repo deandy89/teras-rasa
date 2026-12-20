@@ -50,7 +50,7 @@ export async function GET(req: Request) {
         targetResource: "/api/orders?view=kds",
       });
       return NextResponse.json(
-        { error: "Akses ditolak: hanya Dapur/Barista atau Owner." },
+        { error: "Akses ditolak: khusus Dapur/Barista (KDS)." },
         { status: 403 }
       );
     }
@@ -162,7 +162,7 @@ export async function POST(req: Request) {
           });
         }
         return NextResponse.json(
-          { error: "Hanya Kasir atau Owner yang dapat memproses transaksi POS." },
+          { error: "Hanya Kasir yang dapat memproses transaksi POS." },
           { status: staff ? 403 : 401 }
         );
       }

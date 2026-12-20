@@ -139,22 +139,20 @@ export default async function HomePage() {
 
         <RosterDivider className="my-7" />
 
-        {/* 4 Core Operational Modules */}
+        {/* 4 Core Operational Modules (scoped to active staff role when signed in) */}
         <section className="grid gap-5 md:grid-cols-2">
-          {MODULES.map((mod) => {
+          {MODULES.filter((mod) =>
+            activeSession
+              ? mod.staffProtected &&
+                isRouteAllowedForRole(activeSession.role, mod.href)
+              : true
+          ).map((mod) => {
             const Icon = mod.icon;
-            const restrictedForActiveStaff = Boolean(
-              activeSession &&
-                mod.staffProtected &&
-                !isRouteAllowedForRole(activeSession.role, mod.href)
-            );
             return (
               <Link
                 key={mod.href}
                 href={mod.href}
-                className={`card-heritage group relative flex flex-col justify-between p-6 transition hover:-translate-y-0.5 hover:border-[#B0894C] ${
-                  restrictedForActiveStaff ? "opacity-75" : ""
-                }`}
+                className="card-heritage group relative flex flex-col justify-between p-6 transition hover:-translate-y-0.5 hover:border-[#B0894C]"
               >
                 <CornerOrnaments size={14} opacity={0.4} />
                 <div>
@@ -177,11 +175,7 @@ export default async function HomePage() {
                 </div>
 
                 <div className="mt-5 flex items-center justify-between border-t border-[#E5D9C7] pt-3 text-xs font-semibold text-[#B0894C]">
-                  <span>
-                    {restrictedForActiveStaff
-                      ? "Khusus Role Terkait"
-                      : "Buka Modul"}
-                  </span>
+                  <span>Buka Modul</span>
                   <span className="transition group-hover:translate-x-1">→</span>
                 </div>
               </Link>

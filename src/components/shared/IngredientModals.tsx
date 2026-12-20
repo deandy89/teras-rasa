@@ -277,10 +277,12 @@ export function EditIngredientModal({
   ingredient,
   onClose,
   onSaved,
+  showCostField = true,
 }: {
   ingredient: IngredientItem | null;
   onClose: () => void;
   onSaved: () => Promise<void> | void;
+  showCostField?: boolean;
 }) {
   if (!ingredient) return null;
   return (
@@ -289,6 +291,7 @@ export function EditIngredientModal({
       ingredient={ingredient}
       onClose={onClose}
       onSaved={onSaved}
+      showCostField={showCostField}
     />
   );
 }
@@ -297,10 +300,12 @@ function EditIngredientFormBody({
   ingredient,
   onClose,
   onSaved,
+  showCostField,
 }: {
   ingredient: IngredientItem;
   onClose: () => void;
   onSaved: () => Promise<void> | void;
+  showCostField: boolean;
 }) {
   const [name, setName] = useState(ingredient.name);
   const [unit, setUnit] = useState(normalizeUnit(ingredient.unit));
@@ -418,7 +423,7 @@ function EditIngredientFormBody({
         <div className="flex items-center gap-2">
           <Pencil className="h-4 w-4 text-[#B0894C]" />
           <h3 className="font-editorial text-xl font-bold">
-            Edit Bahan Baku (Owner)
+            {showCostField ? "Edit Bahan Baku (Owner)" : "Edit Bahan Baku"}
           </h3>
         </div>
         <p className="mt-0.5 text-[11px] text-[#6C5547]">
@@ -519,18 +524,20 @@ function EditIngredientFormBody({
             </div>
           </div>
 
-          <div>
-            <label className="font-semibold">
-              Harga Modal per {unit} ({formatRupiah(Number(costPerUnit || 0))})
-            </label>
-            <input
-              type="number"
-              min="0"
-              value={costPerUnit}
-              onChange={(e) => setCostPerUnit(e.target.value)}
-              className="tabular-nums mt-1 w-full rounded-xl border border-[#E5D9C7] bg-[#F5EFE6] px-3 py-2 text-sm"
-            />
-          </div>
+          {showCostField ? (
+            <div>
+              <label className="font-semibold">
+                Harga Modal per {unit} ({formatRupiah(Number(costPerUnit || 0))})
+              </label>
+              <input
+                type="number"
+                min="0"
+                value={costPerUnit}
+                onChange={(e) => setCostPerUnit(e.target.value)}
+                className="tabular-nums mt-1 w-full rounded-xl border border-[#E5D9C7] bg-[#F5EFE6] px-3 py-2 text-sm"
+              />
+            </div>
+          ) : null}
 
           <div>
             <label className="font-semibold">Catatan Perubahan (Opsional)</label>

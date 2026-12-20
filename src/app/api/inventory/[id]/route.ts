@@ -128,7 +128,7 @@ export async function PATCH(
         ? roundQty(Math.max(0, Number(body.minStock)))
         : existing.minStock;
     const nextCostPerUnit =
-      body.costPerUnit !== undefined
+      guard.session.role === "OWNER" && body.costPerUnit !== undefined
         ? Math.max(0, Math.round(Number(body.costPerUnit)))
         : existing.costPerUnit;
 

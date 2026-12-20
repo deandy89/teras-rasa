@@ -72,7 +72,11 @@ export async function middleware(request: NextRequest) {
       return NextResponse.redirect(gateUrl);
     }
 
-    if (!isRouteAllowedForRole(verified.payload.role, pathname)) {
+    if (
+      !isRouteAllowedForRole(verified.payload.role, pathname) ||
+      (pathname.startsWith("/admin/users-pin") &&
+        verified.payload.role !== "OWNER")
+    ) {
       const primary = TERAS_RASA_ROLE_MATRIX[verified.payload.role].primaryRoute;
       const redirectUrl = new URL(primary, request.url);
       redirectUrl.searchParams.set("forbidden", "1");

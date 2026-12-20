@@ -614,18 +614,10 @@ export function PosClient({
       <header className="relative flex flex-wrap items-center justify-between gap-3 border-b border-[#E5D9C7] bg-[#F5EFE6] px-4 py-3 sm:px-6">
         <div className="flex items-center gap-3">
           <Link
-            href={staffSession.role === "OWNER" ? "/admin" : "/"}
+            href="/"
             className="rounded-xl border border-[#E5D9C7] bg-[#FAF6F0] p-2 text-[#3B281E] hover:border-[#B0894C]"
-            title={
-              staffSession.role === "OWNER"
-                ? "Kembali ke Dashboard Owner (/admin)"
-                : "Kembali ke Beranda"
-            }
-            aria-label={
-              staffSession.role === "OWNER"
-                ? "Kembali ke Dashboard Owner"
-                : "Kembali ke Beranda"
-            }
+            title="Kembali ke Beranda"
+            aria-label="Kembali ke Beranda"
           >
             <ArrowLeft className="h-4 w-4" />
           </Link>
@@ -698,24 +690,6 @@ export function PosClient({
             <Lock className="h-3.5 w-3.5 text-[#B0894C]" />
             <span className="hidden sm:inline">Kunci Layar</span>
           </button>
-
-          {staffSession.role === "OWNER" ? (
-            <div className="flex items-center gap-2">
-              <Link
-                href="/admin"
-                className="inline-flex items-center gap-1 rounded-xl border border-[#B0894C]/60 bg-[#FAF6F0] px-3 py-1.5 text-xs font-bold text-[#936F37] hover:border-[#3B281E] hover:bg-[#EFE4D4]"
-              >
-                <ArrowLeft className="h-3.5 w-3.5" />
-                <span>Admin / Owner</span>
-              </Link>
-              <Link
-                href="/kds"
-                className="inline-flex rounded-xl border border-[#3B281E] bg-[#FAF6F0] px-3 py-1.5 text-xs font-semibold text-[#3B281E] hover:bg-[#EFE4D4]"
-              >
-                Kitchen (KDS) →
-              </Link>
-            </div>
-          ) : null}
         </div>
       </header>
 

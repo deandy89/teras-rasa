@@ -5,7 +5,7 @@ export const dynamic = "force-dynamic";
 
 export default async function PosPage() {
   const session = await requireStaffPageSession(
-    ["CASHIER", "OWNER"],
+    ["CASHIER"],
     "CASHIER",
     "/pos"
   );

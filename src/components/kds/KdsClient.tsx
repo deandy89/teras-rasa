@@ -12,6 +12,7 @@ import {
   Pencil,
   Plus,
   Search,
+  Trash2,
   UtensilsCrossed,
   Volume2,
   VolumeX,
@@ -33,6 +34,7 @@ import {
 } from "@/components/heritage/HeritageUI";
 import {
   CreateIngredientModal,
+  EditIngredientModal,
   RestockIngredientModal,
   type IngredientItem,
   type StockMovementItem,
@@ -172,6 +174,8 @@ export function KdsClient({
   const canManageInventory = staffSession.permissions.includes(
     "INVENTORY_AND_RESTOCK"
   );
+  const canEditIngredients =
+    staffSession.permissions.includes("EDIT_INGREDIENTS");
   const canEditRecipes =
     staffSession.permissions.includes("EDIT_RECIPES") ||
     staffSession.permissions.includes("MENU_AND_RECIPES");
@@ -194,6 +198,8 @@ export function KdsClient({
   const [restockTarget, setRestockTarget] = useState<IngredientItem | null>(
     null
   );
+  const [editIngredientTarget, setEditIngredientTarget] =
+    useState<IngredientItem | null>(null);
   const [newIngredientOpen, setNewIngredientOpen] = useState(false);
 
   // Recipe filters & modal
@@ -203,6 +209,8 @@ export function KdsClient({
   );
   const [editingRecipeMenu, setEditingRecipeMenu] =
     useState<KdsMenuItem | null>(null);
+  const [isCreatingRecipe, setIsCreatingRecipe] = useState(false);
+  const [confirmDeleteRecipe, setConfirmDeleteRecipe] = useState(false);
   const [recipeDraft, setRecipeDraft] = useState<RecipeDraftItem[]>([]);
   const [recipeSaving, setRecipeSaving] = useState(false);
   const [recipeError, setRecipeError] = useState<string | null>(null);
@@ -284,6 +292,8 @@ export function KdsClient({
   };
 
   const openRecipeModal = (menu: KdsMenuItem) => {
+    setIsCreatingRecipe(false);
+    setConfirmDeleteRecipe(false);
     setEditingRecipeMenu(menu);
     setRecipeError(null);
     setRecipeDraft(
@@ -293,6 +303,36 @@ export function KdsClient({
         usageUnit: r.usageUnit ?? getDefaultRecipeUnit(r.stockUnit ?? r.unit),
       }))
     );
+  };
+
+  const openCreateRecipeModal = () => {
+    const target = menus.find((m) => m.recipes.length === 0) ?? menus[0];
+    if (!target) return;
+    setIsCreatingRecipe(true);
+    setConfirmDeleteRecipe(false);
+    setEditingRecipeMenu(target);
+    setRecipeError(null);
+    if (target.recipes.length > 0) {
+      setRecipeDraft(
+        target.recipes.map((r) => ({
+          ingredientId: r.ingredientId,
+          quantityNeeded: r.quantityNeeded,
+          usageUnit: r.usageUnit ?? getDefaultRecipeUnit(r.stockUnit ?? r.unit),
+        }))
+      );
+    } else if (ingredients[0]) {
+      const firstIng = ingredients[0];
+      const defUnit = getDefaultRecipeUnit(firstIng.unit);
+      setRecipeDraft([
+        {
+          ingredientId: firstIng.id,
+          quantityNeeded: defUnit === "gram" ? 15 : defUnit === "ml" ? 100 : 1,
+          usageUnit: defUnit,
+        },
+      ]);
+    } else {
+      setRecipeDraft([]);
+    }
   };
 
   const saveMenuRecipes = async () => {
@@ -322,10 +362,39 @@ export function KdsClient({
       }
       const savedName = editingRecipeMenu.name;
       setEditingRecipeMenu(null);
+      setIsCreatingRecipe(false);
+      setConfirmDeleteRecipe(false);
       setRecipeFeedback(`Resep "${savedName}" berhasil diperbarui.`);
       await loadKitchenResources();
     } catch {
       setRecipeError("Gangguan jaringan saat menyimpan resep.");
+    } finally {
+      setRecipeSaving(false);
+    }
+  };
+
+  const deleteMenuRecipes = async () => {
+    if (!editingRecipeMenu) return;
+    setRecipeError(null);
+    setRecipeSaving(true);
+    try {
+      const res = await fetch(`/api/menu/${editingRecipeMenu.id}/recipes`, {
+        method: "DELETE",
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setRecipeError(json.error ?? "Gagal menghapus resep.");
+        setConfirmDeleteRecipe(false);
+        return;
+      }
+      const deletedName = editingRecipeMenu.name;
+      setEditingRecipeMenu(null);
+      setIsCreatingRecipe(false);
+      setConfirmDeleteRecipe(false);
+      setRecipeFeedback(`Resep menu "${deletedName}" berhasil dikosongkan.`);
+      await loadKitchenResources();
+    } catch {
+      setRecipeError("Gangguan jaringan saat menghapus resep.");
     } finally {
       setRecipeSaving(false);
     }
@@ -401,18 +470,10 @@ export function KdsClient({
         <header className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#B0894C]/55 bg-[#3B281E] px-4 py-3 text-[#FAF6F0]">
           <div className="flex flex-wrap items-center gap-3">
             <Link
-              href={staffSession.role === "OWNER" ? "/admin" : "/"}
+              href="/"
               className="rounded-lg border border-[#B0894C]/40 bg-[#4A3327] p-1.5 text-[#FAF6F0] hover:bg-[#5b4031]"
-              title={
-                staffSession.role === "OWNER"
-                  ? "Kembali ke Dashboard Owner (/admin)"
-                  : "Kembali ke Beranda"
-              }
-              aria-label={
-                staffSession.role === "OWNER"
-                  ? "Kembali ke Dashboard Owner"
-                  : "Kembali ke Beranda"
-              }
+              title="Kembali ke Beranda"
+              aria-label="Kembali ke Beranda"
             >
               <ArrowLeft className="h-4 w-4" />
             </Link>
@@ -425,23 +486,6 @@ export function KdsClient({
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
-            {staffSession.role === "OWNER" ? (
-              <div className="flex items-center gap-2">
-                <Link
-                  href="/admin"
-                  className="inline-flex items-center gap-1 rounded-lg border border-[#B0894C] bg-[#B0894C] px-2.5 py-1.5 text-xs font-bold text-[#FAF6F0] hover:bg-[#936F37]"
-                >
-                  <ArrowLeft className="h-3.5 w-3.5" />
-                  <span>Admin / Owner</span>
-                </Link>
-                <Link
-                  href="/pos"
-                  className="inline-flex items-center rounded-lg border border-[#B0894C]/55 bg-[#4A3327] px-2.5 py-1.5 text-xs font-semibold text-[#FAF6F0] hover:bg-[#5b4031]"
-                >
-                  Kasir (POS)
-                </Link>
-              </div>
-            ) : null}
             <button
               type="button"
               onClick={() => setSoundEnabled((s) => !s)}
@@ -823,7 +867,7 @@ export function KdsClient({
                     <th className="px-3 py-2.5">Stok Saat Ini</th>
                     <th className="px-3 py-2.5">Minimal</th>
                     <th className="px-3 py-2.5">Status</th>
-                    <th className="px-3 py-2.5 text-right">Isi Stok</th>
+                    <th className="px-3 py-2.5 text-right">Aksi</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#E5D9C7]">
@@ -878,13 +922,25 @@ export function KdsClient({
                             </span>
                           </td>
                           <td className="px-3 py-2.5 text-right">
-                            <button
-                              type="button"
-                              onClick={() => setRestockTarget(ing)}
-                              className="rounded-lg bg-[#3B281E] px-3 py-1.5 text-xs font-semibold text-[#FAF6F0] hover:bg-[#2a1c14]"
-                            >
-                              + Isi Stok
-                            </button>
+                            <div className="inline-flex items-center justify-end gap-1.5">
+                              {canEditIngredients ? (
+                                <button
+                                  type="button"
+                                  onClick={() => setEditIngredientTarget(ing)}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-[#D8CBB8] bg-[#FAF6F0] px-2.5 py-1.5 text-xs font-semibold text-[#3B281E] hover:border-[#B0894C]"
+                                >
+                                  <Pencil className="h-3 w-3 text-[#936F37]" />
+                                  Edit / Hapus
+                                </button>
+                              ) : null}
+                              <button
+                                type="button"
+                                onClick={() => setRestockTarget(ing)}
+                                className="rounded-lg bg-[#3B281E] px-3 py-1.5 text-xs font-semibold text-[#FAF6F0] hover:bg-[#2a1c14]"
+                              >
+                                + Isi Stok
+                              </button>
+                            </div>
                           </td>
                         </tr>
                       );
@@ -961,6 +1017,15 @@ export function KdsClient({
                   Pemotongan stok kasir dihitung otomatis.
                 </p>
               </div>
+              <button
+                type="button"
+                disabled={menus.length === 0}
+                onClick={openCreateRecipeModal}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#B0894C] px-4 py-2 text-xs font-bold text-[#FAF6F0] hover:bg-[#936F37] disabled:opacity-50"
+              >
+                <Plus className="h-4 w-4" />
+                Tambah / Kelola Resep
+              </button>
             </div>
 
             {recipeFeedback ? (
@@ -1071,8 +1136,17 @@ export function KdsClient({
                       onClick={() => openRecipeModal(item)}
                       className="inline-flex items-center gap-1.5 rounded-lg border border-[#B0894C]/55 bg-[#FAF6F0] px-3 py-1.5 text-xs font-bold text-[#3B281E] hover:bg-[#EFE4D4]"
                     >
-                      <Pencil className="h-3.5 w-3.5 text-[#936F37]" />
-                      Edit Resep
+                      {item.recipes.length === 0 ? (
+                        <>
+                          <Plus className="h-3.5 w-3.5 text-[#936F37]" />
+                          Buat Resep
+                        </>
+                      ) : (
+                        <>
+                          <Pencil className="h-3.5 w-3.5 text-[#936F37]" />
+                          Edit Resep
+                        </>
+                      )}
                     </button>
                   </div>
                 </div>
@@ -1094,13 +1168,25 @@ export function KdsClient({
         onClose={() => setNewIngredientOpen(false)}
         onCreated={loadKitchenResources}
       />
+      {canEditIngredients ? (
+        <EditIngredientModal
+          ingredient={editIngredientTarget}
+          showCostField={false}
+          onClose={() => setEditIngredientTarget(null)}
+          onSaved={loadKitchenResources}
+        />
+      ) : null}
 
       {editingRecipeMenu ? (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#3B281E]/60 p-4">
           <div className="card-heritage relative max-h-[90vh] w-full max-w-lg overflow-y-auto p-5 text-[#3B281E]">
             <button
               type="button"
-              onClick={() => setEditingRecipeMenu(null)}
+              onClick={() => {
+                setEditingRecipeMenu(null);
+                setIsCreatingRecipe(false);
+                setConfirmDeleteRecipe(false);
+              }}
               className="absolute top-4 right-4 rounded-lg p-1.5 hover:bg-[#E5D9C7]/50"
             >
               <X className="h-4 w-4" />
@@ -1114,7 +1200,8 @@ export function KdsClient({
               />
               <div>
                 <div className="text-[10px] font-bold text-[#B0894C] uppercase">
-                  Edit Resep · {editingRecipeMenu.categoryName}
+                  {isCreatingRecipe ? "Buat / Pilih Menu" : "Edit Resep"} ·{" "}
+                  {editingRecipeMenu.categoryName}
                 </div>
                 <h3 className="font-editorial text-xl font-bold">
                   {editingRecipeMenu.name}
@@ -1123,6 +1210,38 @@ export function KdsClient({
             </div>
 
             <div className="mt-4 space-y-3 text-xs">
+              {isCreatingRecipe ? (
+                <div>
+                  <label className="font-semibold">Pilih Menu Tujuan Resep</label>
+                  <select
+                    value={editingRecipeMenu.id}
+                    onChange={(e) => {
+                      const nextMenu = menus.find((m) => m.id === e.target.value);
+                      if (nextMenu) {
+                        setEditingRecipeMenu(nextMenu);
+                        setConfirmDeleteRecipe(false);
+                        setRecipeDraft(
+                          nextMenu.recipes.map((r) => ({
+                            ingredientId: r.ingredientId,
+                            quantityNeeded: r.quantityNeeded,
+                            usageUnit:
+                              r.usageUnit ??
+                              getDefaultRecipeUnit(r.stockUnit ?? r.unit),
+                          }))
+                        );
+                      }
+                    }}
+                    className="mt-1 w-full rounded-xl border border-[#E5D9C7] bg-[#F5EFE6] px-3 py-2 text-xs font-semibold text-[#3B281E]"
+                  >
+                    {menus.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.name} ({m.recipes.length} bahan)
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ) : null}
+
               <RecipeBuilderFields
                 recipes={recipeDraft}
                 ingredients={ingredients}
@@ -1136,10 +1255,49 @@ export function KdsClient({
                 </div>
               ) : null}
 
-              <div className="flex gap-2 pt-1">
+              {confirmDeleteRecipe ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#B83A2D]/40 bg-[#B83A2D]/10 p-2.5">
+                  <span className="text-[11px] font-bold text-[#B83A2D]">
+                    Kosongkan semua bahan dari resep menu ini?
+                  </span>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteRecipe(false)}
+                      className="rounded-lg border border-[#D8CBB8] bg-white px-2.5 py-1 text-[11px] font-semibold"
+                    >
+                      Batal
+                    </button>
+                    <button
+                      type="button"
+                      disabled={recipeSaving}
+                      onClick={deleteMenuRecipes}
+                      className="rounded-lg bg-[#B83A2D] px-3 py-1 text-[11px] font-bold text-white disabled:opacity-50"
+                    >
+                      Ya, Hapus Resep
+                    </button>
+                  </div>
+                </div>
+              ) : null}
+
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                {editingRecipeMenu.recipes.length > 0 && !confirmDeleteRecipe ? (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeleteRecipe(true)}
+                    className="inline-flex items-center gap-1 rounded-xl border border-[#B83A2D]/45 bg-[#FAF6F0] px-3 py-2.5 text-xs font-bold text-[#B83A2D] hover:bg-[#B83A2D]/10"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Hapus Resep
+                  </button>
+                ) : null}
                 <button
                   type="button"
-                  onClick={() => setEditingRecipeMenu(null)}
+                  onClick={() => {
+                    setEditingRecipeMenu(null);
+                    setIsCreatingRecipe(false);
+                    setConfirmDeleteRecipe(false);
+                  }}
                   className="rounded-xl border border-[#D8CBB8] bg-white px-4 py-2.5 text-xs font-semibold text-[#3B281E]"
                 >
                   Batal

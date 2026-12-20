@@ -1,4 +1,4 @@
-const CACHE_NAME = "teras-rasa-v0.1-nav";
+const CACHE_NAME = "teras-rasa-v0.1-rbac";
 const STATIC_ASSETS = [
   "/manifest.json",
   "/brand/teras-rasa-logo.jpg",

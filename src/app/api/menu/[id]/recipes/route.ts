@@ -97,3 +97,50 @@ export async function PUT(
     );
   }
 }
+
+export async function DELETE(
+  _req: Request,
+  context: { params: Promise<{ id: string }> }
+) {
+  const guard = await assertAnyStaffPermission(
+    ["EDIT_RECIPES", "MENU_AND_RECIPES"],
+    "/api/menu/[id]/recipes"
+  );
+  if (!guard.ok) return guard.response;
+
+  await ensureDbReady();
+  const db = getDb();
+  const { id } = await context.params;
+
+  if (!UUID_PATTERN.test(id)) {
+    return NextResponse.json({ error: "ID menu tidak valid." }, { status: 400 });
+  }
+
+  const [menu] = await db
+    .select()
+    .from(menuItems)
+    .where(eq(menuItems.id, id))
+    .limit(1);
+
+  if (!menu) {
+    return NextResponse.json(
+      { error: "Menu tidak ditemukan." },
+      { status: 404 }
+    );
+  }
+
+  await db.delete(menuRecipes).where(eq(menuRecipes.menuItemId, id));
+
+  await recordAccessAudit({
+    actorUserId: guard.session.userId,
+    actorRole: guard.session.role,
+    action: "MENU_RECIPES_DELETED",
+    targetResource: `/api/menu/${id}/recipes`,
+    metadata: {
+      menuName: menu.name,
+    },
+  });
+
+  publishEvent({ type: "MENU_UPDATED", payload: { menuItemId: id } });
+  return NextResponse.json({ ok: true });
+}

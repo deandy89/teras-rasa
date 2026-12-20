@@ -334,6 +334,14 @@ async function runSuite() {
     "teras_staff_session"
   );
   assert.equal((await fetch(`${BASE}/pos`, { headers: { Cookie: cashierCookie } })).status, 200);
+  for (const blockedCashierRoute of ["/kds", "/admin", "/admin/users-pin"]) {
+    const res = await fetch(`${BASE}${blockedCashierRoute}`, {
+      headers: { Cookie: cashierCookie },
+      redirect: "manual",
+    });
+    assert.equal(res.status, 307, `Expected redirect for CASHIER on ${blockedCashierRoute}`);
+    assert.ok(res.headers.get("location")?.includes("/pos?forbidden=1"));
+  }
   assert.equal((await fetch(`${BASE}/api/users`, { headers: { Cookie: cashierCookie } })).status, 403);
   assert.equal(
     (await fetch(`${BASE}/api/admin/listener-devices`, { headers: { Cookie: cashierCookie } })).status,
@@ -481,17 +489,61 @@ async function runSuite() {
   assert.equal(restockGramRes.status, 200);
   assert.equal((await restockGramRes.json()).ingredient.currentStock, 3);
 
-  // Kitchen CANNOT edit/delete master ingredients or create/delete menus (403)
+  // Kitchen strict isolation from POS & Admin routes
+  for (const forbiddenRoute of ["/pos", "/admin", "/admin/users-pin"]) {
+    const res = await fetch(`${BASE}${forbiddenRoute}`, {
+      headers: { Cookie: kitchenCookie },
+      redirect: "manual",
+    });
+    assert.equal(res.status, 307, `Expected redirect for KITCHEN on ${forbiddenRoute}`);
+    assert.ok(res.headers.get("location")?.includes("/kds?forbidden=1"));
+  }
+
+  // Kitchen CANNOT create/delete menus (403), CAN full CRUD ingredients (Edit + Delete) and CRUD recipes
+  const kitchenPatchIng = await fetch(`${BASE}/api/inventory/${gulaCi.id}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json", Cookie: kitchenCookie },
+    body: JSON.stringify({
+      name: "Gula Pasir Kitchen",
+      currentStock: 3.5,
+      minStock: 0.75,
+      costPerUnit: 999999,
+    }),
+  });
+  assert.equal(kitchenPatchIng.status, 200);
+  const patchedKitchenIng = (await kitchenPatchIng.json()).ingredient;
+  assert.equal(patchedKitchenIng.name, "Gula Pasir Kitchen");
+  assert.equal(patchedKitchenIng.currentStock, 3.5);
+  assert.equal(
+    patchedKitchenIng.costPerUnit,
+    0,
+    "Kitchen must not alter Owner financial costPerUnit"
+  );
+
+  // Kitchen can create & delete an unused ingredient
+  const kitchenTempIngRes = await fetch(`${BASE}/api/inventory`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Cookie: kitchenCookie },
+    body: JSON.stringify({
+      action: "CREATE",
+      name: "Daun Pandan Temp CI",
+      unit: "pcs",
+      currentStock: 20,
+      minStock: 5,
+    }),
+  });
+  assert.equal(kitchenTempIngRes.status, 201);
+  const kitchenTempIng = (await kitchenTempIngRes.json()).ingredient;
   assert.equal(
     (
-      await fetch(`${BASE}/api/inventory/${gulaCi.id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json", Cookie: kitchenCookie },
-        body: JSON.stringify({ name: "Gula Pasir Hack" }),
+      await fetch(`${BASE}/api/inventory/${kitchenTempIng.id}`, {
+        method: "DELETE",
+        headers: { Cookie: kitchenCookie },
       })
     ).status,
-    403
+    200
   );
+
   assert.equal(
     (
       await fetch(`${BASE}/api/menu`, {
@@ -523,7 +575,7 @@ async function runSuite() {
     400
   );
 
-  // Kitchen CAN edit recipes using gram (solid) and ml (liquid)
+  // Kitchen CAN create/update recipes using gram (solid) and ml (liquid), and delete recipes
   const kitchenRecipeRes = await fetch(`${BASE}/api/menu/${kopi.id}/recipes`, {
     method: "PUT",
     headers: { "Content-Type": "application/json", Cookie: kitchenCookie },
@@ -545,6 +597,22 @@ async function runSuite() {
     "ml"
   );
 
+  // Kitchen can DELETE recipe from menu item cleanly, then restore
+  assert.equal(
+    (
+      await fetch(`${BASE}/api/menu/${kopi.id}/recipes`, {
+        method: "DELETE",
+        headers: { Cookie: kitchenCookie },
+      })
+    ).status,
+    200
+  );
+  const afterDelRecipeMenu = await (await fetch(`${BASE}/api/menu`)).json();
+  assert.equal(
+    afterDelRecipeMenu.menuItems.find((m) => m.id === kopi.id)?.recipes.length,
+    0
+  );
+
   // Restore original recipe on kopi
   assert.equal(
     (
@@ -560,7 +628,7 @@ async function runSuite() {
     ).status,
     200
   );
-  console.log("PASS [5/7]: KITCHEN KDS flow, ingredient refill (kg/L <-> g/ml) & recipe edit");
+  console.log("PASS [5/7]: KITCHEN KDS flow, full CRUD Bahan (kg/L <-> g/ml) & CRUD Resep");
 
   // 6. MANAGER Restriction
   const managerLogin = await fetch(`${BASE}/api/auth/login`, {
@@ -573,6 +641,15 @@ async function runSuite() {
     managerLogin.headers.getSetCookie(),
     "teras_staff_session"
   );
+  for (const forbiddenMgrRoute of ["/pos", "/kds", "/admin/users-pin"]) {
+    const res = await fetch(`${BASE}${forbiddenMgrRoute}`, {
+      headers: { Cookie: managerCookie },
+      redirect: "manual",
+    });
+    assert.equal(res.status, 307, `Expected redirect for MANAGER on ${forbiddenMgrRoute}`);
+    assert.ok(res.headers.get("location")?.includes("/admin?forbidden=1"));
+  }
+  assert.equal((await fetch(`${BASE}/admin`, { headers: { Cookie: managerCookie } })).status, 200);
   const mgrDash = await (
     await fetch(`${BASE}/api/admin/dashboard`, { headers: { Cookie: managerCookie } })
   ).json();
@@ -835,6 +912,34 @@ async function runSuite() {
           "X-Signature": signListener(listenerSecret, nowTs, settleRawBody),
         },
         body: settleRawBody,
+      })
+    ).status,
+    403
+  );
+
+  // Owner is strictly scoped to /admin (no access to POS & KDS operational views)
+  for (const blockedOwnerRoute of ["/pos", "/kds"]) {
+    const res = await fetch(`${BASE}${blockedOwnerRoute}`, {
+      headers: { Cookie: ownerCookie },
+      redirect: "manual",
+    });
+    assert.equal(res.status, 307, `Expected redirect for OWNER on ${blockedOwnerRoute}`);
+    assert.ok(res.headers.get("location")?.includes("/admin?forbidden=1"));
+  }
+  assert.equal(
+    (await fetch(`${BASE}/api/orders?view=kds`, { headers: { Cookie: ownerCookie } })).status,
+    403
+  );
+  assert.equal(
+    (await fetch(`${BASE}/api/pos/qris-signals`, { headers: { Cookie: ownerCookie } })).status,
+    403
+  );
+  assert.equal(
+    (
+      await fetch(`${BASE}/api/pos/sync`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: ownerCookie },
+        body: JSON.stringify({ transactions: [] }),
       })
     ).status,
     403
