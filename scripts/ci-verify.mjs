@@ -65,6 +65,7 @@ async function runSuite() {
     "/api/admin/dashboard",
     "/api/admin/listener-devices",
     "/api/admin/listener-devices/pairing",
+    "/api/categories",
     "/api/pos/qris-signals",
     "/api/shifts",
     "/api/orders",
@@ -371,6 +372,16 @@ async function runSuite() {
     false,
     "Production DB must not seed dummy unpaid order TR-1025"
   );
+  assert.equal(
+    (
+      await fetch(`${BASE}/api/categories`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: cashierCookie },
+        body: JSON.stringify({ name: "Kategori Kasir" }),
+      })
+    ).status,
+    403
+  );
   console.log("PASS [4/7]: PIN lockout, CASHIER RBAC & POS listener signal feed");
 
   // 5. KITCHEN PIN & KDS Workflow
@@ -441,7 +452,80 @@ async function runSuite() {
     ).status,
     403
   );
-  console.log("PASS [6/7]: MANAGER report access & Owner-only listener guard");
+
+  // Manager & Owner Category CRUD + safe reassign delete
+  const createCatRes = await fetch(`${BASE}/api/categories`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Cookie: managerCookie },
+    body: JSON.stringify({ name: "Minuman Segar" }),
+  });
+  assert.equal(createCatRes.status, 201);
+  const createdCat = (await createCatRes.json()).category;
+  assert.equal(createdCat.slug, "minuman-segar");
+
+  const dupCatRes = await fetch(`${BASE}/api/categories`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Cookie: managerCookie },
+    body: JSON.stringify({ name: "Minuman Segar" }),
+  });
+  assert.equal(dupCatRes.status, 409);
+
+  const patchCatRes = await fetch(`${BASE}/api/categories/${createdCat.id}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json", Cookie: managerCookie },
+    body: JSON.stringify({ name: "Mocktail & Mojito", sortOrder: 2 }),
+  });
+  assert.equal(patchCatRes.status, 200);
+  const patchedCat = (await patchCatRes.json()).category;
+  assert.equal(patchedCat.name, "Mocktail & Mojito");
+  assert.equal(patchedCat.slug, "mocktail-mojito");
+
+  const tempMenuRes = await fetch(`${BASE}/api/menu`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Cookie: managerCookie },
+    body: JSON.stringify({
+      categoryId: createdCat.id,
+      name: "Blackcurrant Mojito CI",
+      price: 15000,
+    }),
+  });
+  assert.equal(tempMenuRes.status, 201);
+  const tempMenu = (await tempMenuRes.json()).menuItem;
+
+  // Deleting category with items without reassign must be blocked (400)
+  assert.equal(
+    (
+      await fetch(`${BASE}/api/categories/${createdCat.id}`, {
+        method: "DELETE",
+        headers: { Cookie: managerCookie },
+      })
+    ).status,
+    400
+  );
+
+  // Deleting with reassign target moves menu cleanly and removes category
+  const fallbackCatId = menuJson.categories[0].id;
+  const delCatRes = await fetch(`${BASE}/api/categories/${createdCat.id}`, {
+    method: "DELETE",
+    headers: { "Content-Type": "application/json", Cookie: managerCookie },
+    body: JSON.stringify({ reassignToCategoryId: fallbackCatId }),
+  });
+  assert.equal(delCatRes.status, 200);
+  assert.equal((await delCatRes.json()).movedMenuCount, 1);
+
+  const afterDelMenu = await (await fetch(`${BASE}/api/menu`)).json();
+  const movedItem = afterDelMenu.menuItems.find((m) => m.id === tempMenu.id);
+  assert.equal(movedItem.categoryId, fallbackCatId);
+  assert.equal(
+    (
+      await fetch(`${BASE}/api/menu/${tempMenu.id}`, {
+        method: "DELETE",
+        headers: { Cookie: managerCookie },
+      })
+    ).status,
+    200
+  );
+  console.log("PASS [6/7]: MANAGER report access, Category CRUD & Owner-only guard");
 
   // 7. OWNER Audit, Device Diagnostics, Device Disable (403) & Instant Offboarding
   assert.equal(

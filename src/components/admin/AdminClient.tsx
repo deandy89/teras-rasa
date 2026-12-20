@@ -15,12 +15,17 @@ import {
   Home,
   Lock,
   Package,
+  Pencil,
   Plus,
   QrCode,
   Receipt,
   RefreshCw,
+  Search,
   ShieldCheck,
   Smartphone,
+  Star,
+  Tags,
+  Trash2,
   TrendingDown,
   TrendingUp,
   UserCog,
@@ -138,6 +143,8 @@ interface CategoryAdmin {
   id: string;
   slug: string;
   name: string;
+  sortOrder: number;
+  menuCount?: number;
 }
 
 interface IngredientAdmin {
@@ -207,9 +214,16 @@ export function AdminClient({
     (process.env.NEXT_PUBLIC_APP_URL ?? "").trim().replace(/\/$/, "")
   );
 
-  // Menu modal state
+  // Menu modal & category state
+  const [selectedMenuCategoryId, setSelectedMenuCategoryId] = useState<string>("all");
+  const [menuSearchQuery, setMenuSearchQuery] = useState("");
   const [menuModalOpen, setMenuModalOpen] = useState(false);
   const [editingMenuId, setEditingMenuId] = useState<string | null>(null);
+  const [menuModalError, setMenuModalError] = useState<string | null>(null);
+  const [confirmDeleteMenu, setConfirmDeleteMenu] = useState(false);
+  const [menuBusy, setMenuBusy] = useState(false);
+  const [inlineCategoryOpen, setInlineCategoryOpen] = useState(false);
+  const [inlineCategoryName, setInlineCategoryName] = useState("");
   const [menuForm, setMenuForm] = useState({
     name: "",
     categoryId: "",
@@ -218,8 +232,27 @@ export function AdminClient({
     imageUrl: "/menu/kopi-tubruk.svg",
     prepStation: "BAR" as "BAR" | "KITCHEN",
     isAvailable: true,
+    isFavorite: false,
     recipes: [] as Array<{ ingredientId: string; quantityNeeded: number }>,
   });
+
+  // Category manager modal state
+  const [categoryModalOpen, setCategoryModalOpen] = useState(false);
+  const [newCategoryForm, setNewCategoryForm] = useState({
+    name: "",
+    sortOrder: "",
+  });
+  const [editingCategoryId, setEditingCategoryId] = useState<string | null>(null);
+  const [editCategoryForm, setEditCategoryForm] = useState({
+    name: "",
+    sortOrder: "0",
+  });
+  const [deleteCategoryTarget, setDeleteCategoryTarget] =
+    useState<CategoryAdmin | null>(null);
+  const [reassignCategoryId, setReassignCategoryId] = useState("");
+  const [categoryBusy, setCategoryBusy] = useState(false);
+  const [categoryError, setCategoryError] = useState<string | null>(null);
+  const [categoryFeedback, setCategoryFeedback] = useState<string | null>(null);
 
   // Inventory modal state
   const [restockTarget, setRestockTarget] = useState<IngredientAdmin | null>(
@@ -369,16 +402,45 @@ export function AdminClient({
     return Math.max(50000, ...vals);
   }, [dashboard]);
 
+  const filteredMenus = useMemo(() => {
+    const q = menuSearchQuery.trim().toLowerCase();
+    return menus.filter((item) => {
+      if (
+        selectedMenuCategoryId !== "all" &&
+        item.categoryId !== selectedMenuCategoryId
+      ) {
+        return false;
+      }
+      if (
+        q &&
+        !item.name.toLowerCase().includes(q) &&
+        !item.categoryName.toLowerCase().includes(q)
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [menus, selectedMenuCategoryId, menuSearchQuery]);
+
   const openNewMenuModal = () => {
     setEditingMenuId(null);
+    setMenuModalError(null);
+    setConfirmDeleteMenu(false);
+    setInlineCategoryOpen(false);
+    setInlineCategoryName("");
+    const preferredCategoryId =
+      selectedMenuCategoryId !== "all"
+        ? selectedMenuCategoryId
+        : (categories[0]?.id ?? "");
     setMenuForm({
       name: "",
-      categoryId: categories[0]?.id ?? "",
+      categoryId: preferredCategoryId,
       description: "",
       price: "20000",
       imageUrl: "/menu/kopi-tubruk.svg",
       prepStation: "BAR",
       isAvailable: true,
+      isFavorite: false,
       recipes: [],
     });
     setMenuModalOpen(true);
@@ -386,6 +448,10 @@ export function AdminClient({
 
   const openEditMenuModal = (item: MenuItemAdmin) => {
     setEditingMenuId(item.id);
+    setMenuModalError(null);
+    setConfirmDeleteMenu(false);
+    setInlineCategoryOpen(false);
+    setInlineCategoryName("");
     setMenuForm({
       name: item.name,
       categoryId: item.categoryId,
@@ -394,6 +460,7 @@ export function AdminClient({
       imageUrl: item.imageUrl,
       prepStation: item.prepStation,
       isAvailable: item.isAvailable,
+      isFavorite: item.isFavorite,
       recipes: item.recipes.map((r) => ({
         ingredientId: r.ingredientId,
         quantityNeeded: r.quantityNeeded,
@@ -403,32 +470,239 @@ export function AdminClient({
   };
 
   const saveMenu = async () => {
-    const payload = {
-      name: menuForm.name,
-      categoryId: menuForm.categoryId,
-      description: menuForm.description,
-      price: Number(menuForm.price),
-      imageUrl: menuForm.imageUrl,
-      prepStation: menuForm.prepStation,
-      isAvailable: menuForm.isAvailable,
-      recipes: menuForm.recipes,
-    };
+    setMenuModalError(null);
+    if (!menuForm.name.trim() || !menuForm.categoryId) {
+      setMenuModalError("Nama menu dan kategori wajib diisi.");
+      return;
+    }
+    setMenuBusy(true);
+    try {
+      const payload = {
+        name: menuForm.name,
+        categoryId: menuForm.categoryId,
+        description: menuForm.description,
+        price: Number(menuForm.price),
+        imageUrl: menuForm.imageUrl,
+        prepStation: menuForm.prepStation,
+        isAvailable: menuForm.isAvailable,
+        isFavorite: menuForm.isFavorite,
+        recipes: menuForm.recipes,
+      };
 
-    const res = editingMenuId
-      ? await fetch(`/api/menu/${editingMenuId}`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(payload),
-        })
-      : await fetch("/api/menu", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(payload),
-        });
+      const res = editingMenuId
+        ? await fetch(`/api/menu/${editingMenuId}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+          })
+        : await fetch("/api/menu", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+          });
 
-    if (res.ok) {
+      const json = await res.json();
+      if (!res.ok) {
+        setMenuModalError(json.error ?? "Gagal menyimpan menu.");
+        return;
+      }
+
       setMenuModalOpen(false);
       await loadAll();
+    } catch {
+      setMenuModalError("Gangguan jaringan saat menyimpan menu.");
+    } finally {
+      setMenuBusy(false);
+    }
+  };
+
+  const deleteMenu = async (menuId: string) => {
+    setMenuBusy(true);
+    setMenuModalError(null);
+    try {
+      const res = await fetch(`/api/menu/${menuId}`, { method: "DELETE" });
+      const json = await res.json();
+      if (!res.ok) {
+        setMenuModalError(json.error ?? "Gagal menghapus menu.");
+        return;
+      }
+      setMenuModalOpen(false);
+      setConfirmDeleteMenu(false);
+      await loadAll();
+    } catch {
+      setMenuModalError("Gangguan jaringan saat menghapus menu.");
+    } finally {
+      setMenuBusy(false);
+    }
+  };
+
+  const openCategoryManagerModal = () => {
+    setCategoryError(null);
+    setCategoryFeedback(null);
+    setEditingCategoryId(null);
+    setDeleteCategoryTarget(null);
+    setCategoryModalOpen(true);
+  };
+
+  const createCategory = async (
+    nameInput: string,
+    sortOrderInput?: string,
+    autoSelectInMenu?: boolean
+  ) => {
+    const trimmed = nameInput.trim();
+    if (!trimmed) {
+      if (autoSelectInMenu) {
+        setMenuModalError("Nama kategori baru tidak boleh kosong.");
+      } else {
+        setCategoryError("Nama kategori wajib diisi.");
+      }
+      return;
+    }
+
+    setCategoryBusy(true);
+    setCategoryError(null);
+    setCategoryFeedback(null);
+    setMenuModalError(null);
+    try {
+      const parsedOrder =
+        sortOrderInput && sortOrderInput.trim() !== ""
+          ? Number(sortOrderInput)
+          : undefined;
+      const res = await fetch("/api/categories", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: trimmed,
+          ...(parsedOrder !== undefined && Number.isFinite(parsedOrder)
+            ? { sortOrder: parsedOrder }
+            : {}),
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        const msg = json.error ?? "Gagal menambahkan kategori.";
+        if (autoSelectInMenu) {
+          setMenuModalError(msg);
+        } else {
+          setCategoryError(msg);
+        }
+        return;
+      }
+
+      await loadAll();
+      if (autoSelectInMenu && json.category?.id) {
+        setMenuForm((prev) => ({ ...prev, categoryId: json.category.id }));
+        setInlineCategoryName("");
+        setInlineCategoryOpen(false);
+      } else {
+        setNewCategoryForm({ name: "", sortOrder: "" });
+        setCategoryFeedback(`Kategori "${json.category.name}" berhasil ditambahkan.`);
+      }
+    } catch {
+      const msg = "Gangguan jaringan saat menambah kategori.";
+      if (autoSelectInMenu) setMenuModalError(msg);
+      else setCategoryError(msg);
+    } finally {
+      setCategoryBusy(false);
+    }
+  };
+
+  const startEditCategory = (cat: CategoryAdmin) => {
+    setEditingCategoryId(cat.id);
+    setDeleteCategoryTarget(null);
+    setCategoryError(null);
+    setCategoryFeedback(null);
+    setEditCategoryForm({
+      name: cat.name,
+      sortOrder: String(cat.sortOrder ?? 0),
+    });
+  };
+
+  const saveCategoryEdit = async (catId: string) => {
+    const trimmed = editCategoryForm.name.trim();
+    if (!trimmed) {
+      setCategoryError("Nama kategori tidak boleh kosong.");
+      return;
+    }
+    setCategoryBusy(true);
+    setCategoryError(null);
+    setCategoryFeedback(null);
+    try {
+      const res = await fetch(`/api/categories/${catId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: trimmed,
+          sortOrder: Number(editCategoryForm.sortOrder || 0),
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setCategoryError(json.error ?? "Gagal memperbarui kategori.");
+        return;
+      }
+      setEditingCategoryId(null);
+      setCategoryFeedback(`Kategori "${json.category.name}" berhasil diperbarui.`);
+      await loadAll();
+    } catch {
+      setCategoryError("Gangguan jaringan saat menyimpan perubahan kategori.");
+    } finally {
+      setCategoryBusy(false);
+    }
+  };
+
+  const startDeleteCategory = (cat: CategoryAdmin) => {
+    setEditingCategoryId(null);
+    setCategoryError(null);
+    setCategoryFeedback(null);
+    const alternatives = categories.filter((c) => c.id !== cat.id);
+    setDeleteCategoryTarget(cat);
+    setReassignCategoryId(alternatives[0]?.id ?? "");
+  };
+
+  const confirmDeleteCategory = async () => {
+    if (!deleteCategoryTarget) return;
+    const countInCat =
+      deleteCategoryTarget.menuCount ??
+      menus.filter((m) => m.categoryId === deleteCategoryTarget.id).length;
+
+    if (countInCat > 0 && !reassignCategoryId) {
+      setCategoryError(
+        "Pilih kategori tujuan pemindahan menu terlebih dahulu (atau buat kategori baru)."
+      );
+      return;
+    }
+
+    setCategoryBusy(true);
+    setCategoryError(null);
+    setCategoryFeedback(null);
+    try {
+      const res = await fetch(`/api/categories/${deleteCategoryTarget.id}`, {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(
+          countInCat > 0 ? { reassignToCategoryId: reassignCategoryId } : {}
+        ),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setCategoryError(json.error ?? "Gagal menghapus kategori.");
+        return;
+      }
+      if (selectedMenuCategoryId === deleteCategoryTarget.id) {
+        setSelectedMenuCategoryId("all");
+      }
+      setCategoryFeedback(
+        countInCat > 0
+          ? `Kategori "${deleteCategoryTarget.name}" dihapus dan ${countInCat} menu dipindahkan.`
+          : `Kategori "${deleteCategoryTarget.name}" berhasil dihapus.`
+      );
+      setDeleteCategoryTarget(null);
+      await loadAll();
+    } catch {
+      setCategoryError("Gangguan jaringan saat menghapus kategori.");
+    } finally {
+      setCategoryBusy(false);
     }
   };
 
@@ -1089,106 +1363,182 @@ export function AdminClient({
           </div>
         ) : null}
 
-        {/* TAB 2: MENU & RESEP */}
+        {/* TAB 2: MENU, KATEGORI & RESEP */}
         {activeTab === "menu" ? (
           <section className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h3 className="font-editorial text-2xl font-bold">
-                  Manajemen Menu &amp; Komposisi Resep
+                  Manajemen Menu, Kategori &amp; Resep
                 </h3>
                 <p className="text-xs text-[#6C5547]">
                   Setiap penjualan terbayar otomatis memotong stok bahan sesuai
                   resep di bawah ini.
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={openNewMenuModal}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-[#B0894C] px-4 py-2 text-xs font-bold text-[#FAF6F0] hover:bg-[#936F37]"
-              >
-                <Plus className="h-4 w-4" />
-                Tambah Menu Baru
-              </button>
-            </div>
-
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-              {menus.map((item) => (
-                <div
-                  key={item.id}
-                  className="card-heritage flex flex-col justify-between p-4"
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={openCategoryManagerModal}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-[#3B281E] bg-[#FAF6F0] px-3.5 py-2 text-xs font-bold text-[#3B281E] hover:bg-[#EFE4D4]"
                 >
-                  <div>
-                    <div className="flex items-start gap-3">
-                      <img
-                        src={item.imageUrl}
-                        alt={item.name}
-                        className="h-16 w-16 rounded-xl bg-[#F5EFE6] object-cover"
-                      />
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-[11px] font-bold text-[#B0894C] uppercase">
-                            {item.categoryName} · {item.prepStation}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => toggleMenuAvailability(item)}
-                            className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
-                              item.isAvailable
-                                ? "bg-[#2E6F40]/15 text-[#2E6F40]"
-                                : "bg-[#B83A2D]/15 text-[#B83A2D]"
-                            }`}
-                          >
-                            {item.isAvailable ? "Tersedia" : "Habis"}
-                          </button>
-                        </div>
-                        <h4 className="font-editorial text-lg font-bold">
-                          {item.name}
-                        </h4>
-                        <div className="tabular-nums text-sm font-bold">
-                          {formatRupiah(item.price)}
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="mt-3 rounded-xl bg-[#F5EFE6] p-2.5 text-xs">
-                      <div className="font-semibold text-[#6C5547]">
-                        Komposisi Resep:
-                      </div>
-                      {item.recipes.length === 0 ? (
-                        <div className="text-[11px] italic text-[#6C5547]">
-                          Belum ada bahan tertaut
-                        </div>
-                      ) : (
-                        <div className="mt-1 flex flex-wrap gap-1.5">
-                          {item.recipes.map((r) => (
-                            <span
-                              key={r.ingredientId}
-                              className="rounded-md border border-[#E5D9C7] bg-white px-2 py-0.5 text-[11px]"
-                            >
-                              {r.ingredientName}:{" "}
-                              <strong className="tabular-nums">
-                                {r.quantityNeeded} {r.unit}
-                              </strong>
-                            </span>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="mt-3 flex justify-end gap-2">
-                    <button
-                      type="button"
-                      onClick={() => openEditMenuModal(item)}
-                      className="rounded-lg border border-[#E5D9C7] bg-[#F5EFE6] px-3 py-1.5 text-xs font-semibold hover:border-[#B0894C]"
-                    >
-                      Edit Menu &amp; Resep
-                    </button>
-                  </div>
-                </div>
-              ))}
+                  <Tags className="h-4 w-4 text-[#B0894C]" />
+                  Kelola Kategori ({categories.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={openNewMenuModal}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#B0894C] px-4 py-2 text-xs font-bold text-[#FAF6F0] hover:bg-[#936F37]"
+                >
+                  <Plus className="h-4 w-4" />
+                  Tambah Menu Baru
+                </button>
+              </div>
             </div>
+
+            {/* Category filter bar & menu search */}
+            <div className="card-heritage flex flex-col gap-3 p-3.5 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setSelectedMenuCategoryId("all")}
+                  className={`rounded-full px-3 py-1 text-xs font-semibold transition ${
+                    selectedMenuCategoryId === "all"
+                      ? "bg-[#3B281E] text-[#FAF6F0]"
+                      : "border border-[#E5D9C7] bg-[#F5EFE6] text-[#3B281E] hover:border-[#B0894C]"
+                  }`}
+                >
+                  Semua ({menus.length})
+                </button>
+                {categories.map((cat) => {
+                  const catCount =
+                    cat.menuCount ??
+                    menus.filter((m) => m.categoryId === cat.id).length;
+                  const active = selectedMenuCategoryId === cat.id;
+                  return (
+                    <button
+                      key={cat.id}
+                      type="button"
+                      onClick={() => setSelectedMenuCategoryId(cat.id)}
+                      className={`rounded-full px-3 py-1 text-xs font-semibold transition ${
+                        active
+                          ? "bg-[#B0894C] text-[#FAF6F0]"
+                          : "border border-[#E5D9C7] bg-[#F5EFE6] text-[#3B281E] hover:border-[#B0894C]"
+                      }`}
+                    >
+                      {cat.name} ({catCount})
+                    </button>
+                  );
+                })}
+                <button
+                  type="button"
+                  onClick={openCategoryManagerModal}
+                  className="inline-flex items-center gap-1 rounded-full border border-dashed border-[#B0894C] px-2.5 py-1 text-[11px] font-semibold text-[#936F37] hover:bg-[#F5EFE6]"
+                >
+                  <Plus className="h-3 w-3" /> Kategori
+                </button>
+              </div>
+
+              <div className="relative w-full sm:w-60">
+                <Search className="absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-[#6C5547]" />
+                <input
+                  type="text"
+                  value={menuSearchQuery}
+                  onChange={(e) => setMenuSearchQuery(e.target.value)}
+                  placeholder="Cari nama menu..."
+                  className="w-full rounded-xl border border-[#E5D9C7] bg-[#F5EFE6] py-1.5 pr-3 pl-8 text-xs focus:border-[#B0894C] focus:outline-none"
+                />
+              </div>
+            </div>
+
+            {filteredMenus.length === 0 ? (
+              <div className="card-heritage p-8 text-center text-xs text-[#6C5547]">
+                Belum ada menu pada kategori atau pencarian ini.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+                {filteredMenus.map((item) => (
+                  <div
+                    key={item.id}
+                    className="card-heritage flex flex-col justify-between p-4"
+                  >
+                    <div>
+                      <div className="flex items-start gap-3">
+                        <img
+                          src={item.imageUrl}
+                          alt={item.name}
+                          className="h-16 w-16 rounded-xl bg-[#F5EFE6] object-cover"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="truncate text-[11px] font-bold text-[#B0894C] uppercase">
+                              {item.categoryName} · {item.prepStation}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => toggleMenuAvailability(item)}
+                              className={`shrink-0 rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+                                item.isAvailable
+                                  ? "bg-[#2E6F40]/15 text-[#2E6F40]"
+                                  : "bg-[#B83A2D]/15 text-[#B83A2D]"
+                              }`}
+                            >
+                              {item.isAvailable ? "Tersedia" : "Habis"}
+                            </button>
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            <h4 className="font-editorial truncate text-lg font-bold">
+                              {item.name}
+                            </h4>
+                            {item.isFavorite ? (
+                              <Star className="h-3.5 w-3.5 shrink-0 fill-[#B0894C] text-[#B0894C]" />
+                            ) : null}
+                          </div>
+                          <div className="tabular-nums text-sm font-bold">
+                            {formatRupiah(item.price)}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="mt-3 rounded-xl bg-[#F5EFE6] p-2.5 text-xs">
+                        <div className="font-semibold text-[#6C5547]">
+                          Komposisi Resep:
+                        </div>
+                        {item.recipes.length === 0 ? (
+                          <div className="text-[11px] italic text-[#6C5547]">
+                            Belum ada bahan tertaut
+                          </div>
+                        ) : (
+                          <div className="mt-1 flex flex-wrap gap-1.5">
+                            {item.recipes.map((r) => (
+                              <span
+                                key={r.ingredientId}
+                                className="rounded-md border border-[#E5D9C7] bg-white px-2 py-0.5 text-[11px]"
+                              >
+                                {r.ingredientName}:{" "}
+                                <strong className="tabular-nums">
+                                  {r.quantityNeeded} {r.unit}
+                                </strong>
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="mt-3 flex justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => openEditMenuModal(item)}
+                        className="rounded-lg border border-[#E5D9C7] bg-[#F5EFE6] px-3 py-1.5 text-xs font-semibold hover:border-[#B0894C]"
+                      >
+                        Edit Menu &amp; Resep
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </section>
         ) : null}
 
@@ -2033,7 +2383,19 @@ export function AdminClient({
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="font-semibold">Kategori</label>
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="font-semibold">Kategori</label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setInlineCategoryOpen((prev) => !prev);
+                        setMenuModalError(null);
+                      }}
+                      className="text-[11px] font-bold text-[#936F37] underline"
+                    >
+                      {inlineCategoryOpen ? "Batal" : "+ Kategori Baru"}
+                    </button>
+                  </div>
                   <select
                     value={menuForm.categoryId}
                     onChange={(e) =>
@@ -2060,6 +2422,33 @@ export function AdminClient({
                   />
                 </div>
               </div>
+
+              {inlineCategoryOpen ? (
+                <div className="rounded-xl border border-[#B0894C]/55 bg-[#F5EFE6] p-3">
+                  <div className="mb-1.5 text-[11px] font-bold text-[#936F37]">
+                    Tambah Kategori Cepat (Otomatis Terpilih)
+                  </div>
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={inlineCategoryName}
+                      onChange={(e) => setInlineCategoryName(e.target.value)}
+                      placeholder="Contoh: Minuman Segar / Mocktail"
+                      className="flex-1 rounded-lg border border-[#E5D9C7] bg-white px-2.5 py-1.5 text-xs focus:border-[#B0894C] focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      disabled={categoryBusy}
+                      onClick={() =>
+                        createCategory(inlineCategoryName, undefined, true)
+                      }
+                      className="rounded-lg bg-[#3B281E] px-3 py-1.5 text-xs font-bold text-[#FAF6F0] hover:bg-[#2a1c14] disabled:opacity-50"
+                    >
+                      {categoryBusy ? "..." : "Simpan"}
+                    </button>
+                  </div>
+                </div>
+              ) : null}
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
@@ -2106,6 +2495,37 @@ export function AdminClient({
                   }
                   className="mt-1 w-full rounded-xl border border-[#E5D9C7] bg-[#F5EFE6] px-3 py-2 text-xs"
                 />
+              </div>
+
+              <div className="flex flex-wrap gap-4 pt-0.5">
+                <label className="inline-flex cursor-pointer items-center gap-2 font-semibold">
+                  <input
+                    type="checkbox"
+                    checked={menuForm.isAvailable}
+                    onChange={(e) =>
+                      setMenuForm({
+                        ...menuForm,
+                        isAvailable: e.target.checked,
+                      })
+                    }
+                    className="h-4 w-4 accent-[#B0894C]"
+                  />
+                  Menu Tersedia
+                </label>
+                <label className="inline-flex cursor-pointer items-center gap-2 font-semibold">
+                  <input
+                    type="checkbox"
+                    checked={menuForm.isFavorite}
+                    onChange={(e) =>
+                      setMenuForm({
+                        ...menuForm,
+                        isFavorite: e.target.checked,
+                      })
+                    }
+                    className="h-4 w-4 accent-[#B0894C]"
+                  />
+                  Tandai Favorit
+                </label>
               </div>
 
               {/* Recipe Builder */}
@@ -2177,13 +2597,330 @@ export function AdminClient({
                 </div>
               </div>
 
-              <button
-                type="button"
-                onClick={saveMenu}
-                className="w-full rounded-xl bg-[#B0894C] py-2.5 text-xs font-bold text-[#FAF6F0] uppercase hover:bg-[#936F37]"
+              {menuModalError ? (
+                <div className="rounded-xl border border-[#B83A2D]/35 bg-[#B83A2D]/10 px-3 py-2 text-xs font-semibold text-[#B83A2D]">
+                  {menuModalError}
+                </div>
+              ) : null}
+
+              <div className="flex flex-wrap items-center gap-2">
+                {editingMenuId ? (
+                  confirmDeleteMenu ? (
+                    <div className="flex w-full flex-wrap items-center justify-between gap-2 rounded-xl border border-[#B83A2D]/40 bg-[#B83A2D]/10 p-2.5">
+                      <span className="text-[11px] font-bold text-[#B83A2D]">
+                        Hapus permanen menu ini?
+                      </span>
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteMenu(false)}
+                          className="rounded-lg border border-[#D8CBB8] bg-white px-2.5 py-1 text-[11px] font-semibold"
+                        >
+                          Batal
+                        </button>
+                        <button
+                          type="button"
+                          disabled={menuBusy}
+                          onClick={() => deleteMenu(editingMenuId)}
+                          className="rounded-lg bg-[#B83A2D] px-3 py-1 text-[11px] font-bold text-white disabled:opacity-50"
+                        >
+                          {menuBusy ? "Menghapus..." : "Konfirmasi Hapus"}
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteMenu(true)}
+                      className="inline-flex items-center gap-1 rounded-xl border border-[#B83A2D]/45 bg-[#FAF6F0] px-3.5 py-2.5 text-xs font-bold text-[#B83A2D] hover:bg-[#B83A2D]/10"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Hapus
+                    </button>
+                  )
+                ) : null}
+
+                <button
+                  type="button"
+                  disabled={menuBusy}
+                  onClick={saveMenu}
+                  className="flex-1 rounded-xl bg-[#B0894C] py-2.5 text-xs font-bold text-[#FAF6F0] uppercase hover:bg-[#936F37] disabled:opacity-50"
+                >
+                  {menuBusy ? "Menyimpan..." : "Simpan Menu & Resep"}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Category Manager Modal */}
+      {categoryModalOpen ? (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#3B281E]/60 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="category-modal-title"
+        >
+          <div className="card-heritage-brass relative max-h-[90vh] w-full max-w-lg overflow-y-auto p-6 text-[#3B281E]">
+            <CornerOrnaments size={14} opacity={0.5} />
+            <button
+              type="button"
+              onClick={() => setCategoryModalOpen(false)}
+              className="absolute top-4 right-4 rounded-lg p-1.5 text-[#6C5547] hover:bg-[#E5D9C7]/50"
+              aria-label="Tutup kelola kategori"
+            >
+              <X className="h-5 w-5" />
+            </button>
+
+            <div className="flex items-center gap-2">
+              <Tags className="h-5 w-5 text-[#B0894C]" />
+              <h3
+                id="category-modal-title"
+                className="font-editorial text-2xl font-bold"
               >
-                Simpan Menu &amp; Resep
-              </button>
+                Kelola Kategori Menu
+              </h3>
+            </div>
+            <p className="mt-1 text-xs text-[#6C5547]">
+              Tambah, ubah nama/urutan, atau hapus kategori. Perubahan otomatis muncul di Self-Order QR &amp; POS Kasir.
+            </p>
+
+            {/* Create new category form */}
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                createCategory(
+                  newCategoryForm.name,
+                  newCategoryForm.sortOrder,
+                  false
+                );
+              }}
+              className="mt-4 rounded-xl border border-[#E5D9C7] bg-[#F5EFE6] p-3 text-xs"
+            >
+              <div className="mb-2 font-bold text-[#3B281E]">
+                Tambah Kategori Baru
+              </div>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
+                <input
+                  type="text"
+                  required
+                  value={newCategoryForm.name}
+                  onChange={(e) =>
+                    setNewCategoryForm((prev) => ({
+                      ...prev,
+                      name: e.target.value,
+                    }))
+                  }
+                  placeholder="Nama kategori (cth: Minuman Segar)"
+                  className="rounded-lg border border-[#E5D9C7] bg-white px-3 py-2 text-xs sm:col-span-6"
+                />
+                <input
+                  type="number"
+                  min={0}
+                  value={newCategoryForm.sortOrder}
+                  onChange={(e) =>
+                    setNewCategoryForm((prev) => ({
+                      ...prev,
+                      sortOrder: e.target.value,
+                    }))
+                  }
+                  placeholder="Urutan (opsional)"
+                  className="tabular-nums rounded-lg border border-[#E5D9C7] bg-white px-3 py-2 text-xs sm:col-span-3"
+                />
+                <button
+                  type="submit"
+                  disabled={categoryBusy}
+                  className="inline-flex items-center justify-center gap-1 rounded-lg bg-[#B0894C] px-3 py-2 text-xs font-bold text-[#FAF6F0] hover:bg-[#936F37] disabled:opacity-50 sm:col-span-3"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Tambah
+                </button>
+              </div>
+            </form>
+
+            {categoryError ? (
+              <div className="mt-3 rounded-xl border border-[#B83A2D]/35 bg-[#B83A2D]/10 px-3 py-2 text-xs font-semibold text-[#B83A2D]">
+                {categoryError}
+              </div>
+            ) : null}
+            {categoryFeedback ? (
+              <div className="mt-3 rounded-xl border border-[#2E6F40]/35 bg-[#2E6F40]/10 px-3 py-2 text-xs font-semibold text-[#2E6F40]">
+                {categoryFeedback}
+              </div>
+            ) : null}
+
+            {/* Safe Delete Reassign Box */}
+            {deleteCategoryTarget ? (
+              <div className="mt-3 rounded-xl border border-[#B83A2D]/40 bg-[#B83A2D]/10 p-3 text-xs">
+                <div className="font-bold text-[#B83A2D]">
+                  Hapus Kategori &ldquo;{deleteCategoryTarget.name}&rdquo;
+                </div>
+                {(() => {
+                  const linkedCount =
+                    deleteCategoryTarget.menuCount ??
+                    menus.filter((m) => m.categoryId === deleteCategoryTarget.id)
+                      .length;
+                  const alternatives = categories.filter(
+                    (c) => c.id !== deleteCategoryTarget.id
+                  );
+
+                  if (linkedCount === 0) {
+                    return (
+                      <p className="mt-1 text-[#3B281E]">
+                        Kategori ini belum memiliki menu. Lanjutkan menghapus kategori ini?
+                      </p>
+                    );
+                  }
+
+                  if (alternatives.length === 0) {
+                    return (
+                      <p className="mt-1 text-[#B83A2D]">
+                        Kategori ini masih memiliki {linkedCount} menu dan merupakan satu-satunya kategori. Tambahkan kategori baru terlebih dahulu untuk memindahkan menu.
+                      </p>
+                    );
+                  }
+
+                  return (
+                    <div className="mt-2 space-y-2">
+                      <p className="text-[#3B281E]">
+                        Kategori ini masih digunakan oleh{" "}
+                        <strong>{linkedCount} menu</strong>. Pilih kategori tujuan pemindahan menu agar tidak hilang:
+                      </p>
+                      <select
+                        value={reassignCategoryId}
+                        onChange={(e) => setReassignCategoryId(e.target.value)}
+                        className="w-full rounded-lg border border-[#D8CBB8] bg-white px-2.5 py-1.5 text-xs font-semibold"
+                      >
+                        {alternatives.map((alt) => (
+                          <option key={alt.id} value={alt.id}>
+                            Pindahkan ke: {alt.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  );
+                })()}
+                <div className="mt-3 flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setDeleteCategoryTarget(null)}
+                    className="rounded-lg border border-[#D8CBB8] bg-white px-3 py-1 text-[11px] font-semibold"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="button"
+                    disabled={categoryBusy}
+                    onClick={confirmDeleteCategory}
+                    className="rounded-lg bg-[#B83A2D] px-3 py-1 text-[11px] font-bold text-white disabled:opacity-50"
+                  >
+                    {categoryBusy ? "Memproses..." : "Ya, Hapus Kategori"}
+                  </button>
+                </div>
+              </div>
+            ) : null}
+
+            {/* Existing Categories List */}
+            <div className="mt-4 space-y-2">
+              {categories.map((cat) => {
+                const countInCat =
+                  cat.menuCount ??
+                  menus.filter((m) => m.categoryId === cat.id).length;
+                const isEditing = editingCategoryId === cat.id;
+
+                return (
+                  <div
+                    key={cat.id}
+                    className="rounded-xl border border-[#E5D9C7] bg-[#FAF6F0] p-3 text-xs"
+                  >
+                    {isEditing ? (
+                      <div className="space-y-2">
+                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
+                          <input
+                            type="text"
+                            value={editCategoryForm.name}
+                            onChange={(e) =>
+                              setEditCategoryForm((prev) => ({
+                                ...prev,
+                                name: e.target.value,
+                              }))
+                            }
+                            placeholder="Nama kategori"
+                            className="rounded-lg border border-[#B0894C] bg-white px-2.5 py-1.5 text-xs font-semibold sm:col-span-8"
+                          />
+                          <input
+                            type="number"
+                            min={0}
+                            value={editCategoryForm.sortOrder}
+                            onChange={(e) =>
+                              setEditCategoryForm((prev) => ({
+                                ...prev,
+                                sortOrder: e.target.value,
+                              }))
+                            }
+                            placeholder="Urutan"
+                            className="tabular-nums rounded-lg border border-[#B0894C] bg-white px-2.5 py-1.5 text-xs sm:col-span-4"
+                          />
+                        </div>
+                        <div className="flex justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setEditingCategoryId(null)}
+                            className="rounded-lg border border-[#D8CBB8] bg-white px-3 py-1 text-[11px] font-semibold"
+                          >
+                            Batal
+                          </button>
+                          <button
+                            type="button"
+                            disabled={categoryBusy}
+                            onClick={() => saveCategoryEdit(cat.id)}
+                            className="inline-flex items-center gap-1 rounded-lg bg-[#2E6F40] px-3 py-1 text-[11px] font-bold text-white disabled:opacity-50"
+                          >
+                            <Check className="h-3 w-3" /> Simpan
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="tabular-nums rounded bg-[#E5D9C7]/70 px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#6C5547]">
+                              #{cat.sortOrder}
+                            </span>
+                            <span className="font-bold text-[#3B281E]">
+                              {cat.name}
+                            </span>
+                            <span className="rounded-full bg-[#B0894C]/15 px-2 py-0.5 text-[10px] font-semibold text-[#936F37]">
+                              {countInCat} menu
+                            </span>
+                          </div>
+                          <div className="mt-0.5 font-mono text-[10px] text-[#6C5547]">
+                            slug: {cat.slug}
+                          </div>
+                        </div>
+
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => startEditCategory(cat)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-[#D8CBB8] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#3B281E] hover:border-[#B0894C]"
+                          >
+                            <Pencil className="h-3 w-3 text-[#936F37]" /> Edit
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => startDeleteCategory(cat)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-[#B83A2D]/35 bg-white px-2.5 py-1 text-[11px] font-semibold text-[#B83A2D] hover:bg-[#B83A2D]/10"
+                          >
+                            <Trash2 className="h-3 w-3" /> Hapus
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           </div>
         </div>

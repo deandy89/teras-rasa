@@ -71,9 +71,26 @@ const NOTE_CHIPS = [
 ];
 
 function CategoryIcon({ slug }: { slug: string }) {
-  if (slug.includes("kopi")) return <Coffee className="h-4 w-4" />;
-  if (slug.includes("teh")) return <Leaf className="h-4 w-4" />;
-  if (slug.includes("kudapan")) return <Cookie className="h-4 w-4" />;
+  if (slug.includes("kopi") || slug.includes("coffee")) {
+    return <Coffee className="h-4 w-4" />;
+  }
+  if (
+    slug.includes("teh") ||
+    slug.includes("rempah") ||
+    slug.includes("minum") ||
+    slug.includes("mojito") ||
+    slug.includes("jus") ||
+    slug.includes("segar")
+  ) {
+    return <Leaf className="h-4 w-4" />;
+  }
+  if (
+    slug.includes("kudapan") ||
+    slug.includes("camilan") ||
+    slug.includes("snack")
+  ) {
+    return <Cookie className="h-4 w-4" />;
+  }
   return <UtensilsCrossed className="h-4 w-4" />;
 }
 

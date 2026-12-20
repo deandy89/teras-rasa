@@ -18,14 +18,25 @@ export async function GET() {
   await ensureDbReady();
   const db = getDb();
 
-  const [catRows, menuRows, tableRows, recipeRows, ingredientRows] =
-    await Promise.all([
-      db.select().from(categories).orderBy(asc(categories.sortOrder)),
-      db.select().from(menuItems).orderBy(asc(menuItems.name)),
-      db.select().from(cafeTables).orderBy(asc(cafeTables.label)),
-      db.select().from(menuRecipes),
-      db.select().from(ingredients),
-    ]);
+    const [catRows, menuRows, tableRows, recipeRows, ingredientRows] =
+      await Promise.all([
+        db
+          .select()
+          .from(categories)
+          .orderBy(asc(categories.sortOrder), asc(categories.name)),
+        db.select().from(menuItems).orderBy(asc(menuItems.name)),
+        db.select().from(cafeTables).orderBy(asc(cafeTables.label)),
+        db.select().from(menuRecipes),
+        db.select().from(ingredients),
+      ]);
+
+    const menuCountByCategory = new Map<string, number>();
+    for (const m of menuRows) {
+      menuCountByCategory.set(
+        m.categoryId,
+        (menuCountByCategory.get(m.categoryId) ?? 0) + 1
+      );
+    }
 
   const catMap = new Map(catRows.map((c) => [c.id, c]));
   const ingMap = new Map(ingredientRows.map((i) => [i.id, i]));
@@ -66,7 +77,10 @@ export async function GET() {
   });
 
   return NextResponse.json({
-    categories: catRows,
+    categories: catRows.map((c) => ({
+      ...c,
+      menuCount: menuCountByCategory.get(c.id) ?? 0,
+    })),
     menuItems: enrichedMenus,
     tables: tableRows,
   });
