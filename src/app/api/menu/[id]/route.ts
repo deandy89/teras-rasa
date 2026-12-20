@@ -7,6 +7,7 @@ import { publishEvent } from "@/lib/events";
 import { assertStaffPermission } from "@/lib/auth";
 import { UUID_PATTERN } from "@/lib/categories";
 import { validateProductImageUrl } from "@/lib/images";
+import { validateAndNormalizeRecipes, type RecipeInputItem } from "@/lib/recipes";
 
 export async function PATCH(
   req: Request,
@@ -29,7 +30,7 @@ export async function PATCH(
       prepStation?: "BAR" | "KITCHEN";
       isAvailable?: boolean;
       isFavorite?: boolean;
-      recipes?: Array<{ ingredientId: string; quantityNeeded: number }>;
+      recipes?: RecipeInputItem[];
     };
 
     const updates: Partial<typeof menuItems.$inferInsert> = {};
@@ -67,27 +68,45 @@ export async function PATCH(
     if (body.isAvailable !== undefined) updates.isAvailable = body.isAvailable;
     if (body.isFavorite !== undefined) updates.isFavorite = body.isFavorite;
 
-    const [updated] = await db
-      .update(menuItems)
-      .set(updates)
-      .where(eq(menuItems.id, id))
-      .returning();
+    let validatedRecipes:
+      | Array<{
+          ingredientId: string;
+          quantityNeeded: number;
+          usageUnit: string;
+        }>
+      | undefined;
+
+    if (body.recipes !== undefined) {
+      const check = await validateAndNormalizeRecipes(db, body.recipes);
+      if (!check.ok) {
+        return NextResponse.json({ error: check.error }, { status: 400 });
+      }
+      validatedRecipes = check.rows;
+    }
+
+    const [updated] =
+      Object.keys(updates).length > 0
+        ? await db
+            .update(menuItems)
+            .set(updates)
+            .where(eq(menuItems.id, id))
+            .returning()
+        : await db.select().from(menuItems).where(eq(menuItems.id, id)).limit(1);
 
     if (!updated) {
       return NextResponse.json({ error: "Menu tidak ditemukan." }, { status: 404 });
     }
 
-    if (body.recipes !== undefined) {
+    if (validatedRecipes !== undefined) {
       await db.delete(menuRecipes).where(eq(menuRecipes.menuItemId, id));
-      if (body.recipes.length > 0) {
+      if (validatedRecipes.length > 0) {
         await db.insert(menuRecipes).values(
-          body.recipes
-            .filter((r) => r.ingredientId && r.quantityNeeded > 0)
-            .map((r) => ({
-              menuItemId: id,
-              ingredientId: r.ingredientId,
-              quantityNeeded: Math.round(r.quantityNeeded),
-            }))
+          validatedRecipes.map((r) => ({
+            menuItemId: id,
+            ingredientId: r.ingredientId,
+            quantityNeeded: r.quantityNeeded,
+            usageUnit: r.usageUnit,
+          }))
         );
       }
     }

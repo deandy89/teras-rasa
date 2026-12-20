@@ -14,6 +14,8 @@ import { assertStaffPermission } from "@/lib/auth";
 import { UUID_PATTERN } from "@/lib/categories";
 import { validateProductImageUrl } from "@/lib/images";
 import { getMerchantQrisConfig } from "@/lib/qris";
+import { validateAndNormalizeRecipes, type RecipeInputItem } from "@/lib/recipes";
+import { convertQuantity, roundQty } from "@/lib/units";
 
 export const dynamic = "force-dynamic";
 
@@ -51,21 +53,38 @@ export async function GET() {
       ingredientId: string;
       ingredientName: string;
       unit: string;
+      usageUnit: string;
+      stockUnit: string;
       quantityNeeded: number;
       currentStock: number;
+      convertedStockNeeded: number;
     }>
   >();
 
   for (const r of recipeRows) {
     const ing = ingMap.get(r.ingredientId);
     if (!ing) continue;
+    const effectiveUsageUnit = r.usageUnit || ing.unit;
+    let converted = r.quantityNeeded;
+    try {
+      converted = convertQuantity(
+        r.quantityNeeded,
+        effectiveUsageUnit,
+        ing.unit
+      );
+    } catch {
+      converted = roundQty(r.quantityNeeded);
+    }
     const list = recipesByMenu.get(r.menuItemId) ?? [];
     list.push({
       ingredientId: r.ingredientId,
       ingredientName: ing.name,
-      unit: ing.unit,
-      quantityNeeded: r.quantityNeeded,
-      currentStock: ing.currentStock,
+      unit: effectiveUsageUnit,
+      usageUnit: effectiveUsageUnit,
+      stockUnit: ing.unit,
+      quantityNeeded: roundQty(r.quantityNeeded),
+      currentStock: roundQty(ing.currentStock),
+      convertedStockNeeded: converted,
     });
     recipesByMenu.set(r.menuItemId, list);
   }
@@ -113,7 +132,7 @@ export async function POST(req: Request) {
       prepStation?: "BAR" | "KITCHEN";
       isAvailable?: boolean;
       isFavorite?: boolean;
-      recipes?: Array<{ ingredientId: string; quantityNeeded: number }>;
+      recipes?: RecipeInputItem[];
     };
 
     if (!body.name?.trim() || !body.categoryId || !body.price) {
@@ -152,6 +171,19 @@ export async function POST(req: Request) {
       safeImageUrl = check.value;
     }
 
+    let validatedRecipes: Array<{
+      ingredientId: string;
+      quantityNeeded: number;
+      usageUnit: string;
+    }> = [];
+    if (body.recipes && body.recipes.length > 0) {
+      const check = await validateAndNormalizeRecipes(db, body.recipes);
+      if (!check.ok) {
+        return NextResponse.json({ error: check.error }, { status: 400 });
+      }
+      validatedRecipes = check.rows;
+    }
+
     const [created] = await db
       .insert(menuItems)
       .values({
@@ -166,15 +198,14 @@ export async function POST(req: Request) {
       })
       .returning();
 
-    if (body.recipes && body.recipes.length > 0) {
+    if (validatedRecipes.length > 0) {
       await db.insert(menuRecipes).values(
-        body.recipes
-          .filter((r) => r.ingredientId && r.quantityNeeded > 0)
-          .map((r) => ({
-            menuItemId: created.id,
-            ingredientId: r.ingredientId,
-            quantityNeeded: Math.round(r.quantityNeeded),
-          }))
+        validatedRecipes.map((r) => ({
+          menuItemId: created.id,
+          ingredientId: r.ingredientId,
+          quantityNeeded: r.quantityNeeded,
+          usageUnit: r.usageUnit,
+        }))
       );
     }
 

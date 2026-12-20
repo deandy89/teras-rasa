@@ -5,6 +5,15 @@ import { ensureDbReady } from "@/db/bootstrap";
 import { ingredients, stockMovements } from "@/db/schema";
 import { publishEvent } from "@/lib/events";
 import { assertAnyStaffPermission, assertStaffPermission } from "@/lib/auth";
+import { UUID_PATTERN } from "@/lib/categories";
+import {
+  areUnitsCompatible,
+  convertQuantity,
+  formatQty,
+  isValidStockUnit,
+  normalizeUnit,
+  roundQty,
+} from "@/lib/units";
 
 export const dynamic = "force-dynamic";
 
@@ -67,6 +76,7 @@ export async function POST(req: Request) {
       minStock?: number;
       costPerUnit?: number;
       delta?: number;
+      inputUnit?: string;
       notes?: string;
     };
 
@@ -78,15 +88,44 @@ export async function POST(req: Request) {
         );
       }
 
-      const initialStock = Math.max(0, Math.round(body.currentStock ?? 0));
+      const normalizedUnit = normalizeUnit(body.unit);
+      if (!isValidStockUnit(normalizedUnit)) {
+        return NextResponse.json(
+          {
+            error:
+              "Satuan bahan tidak valid. Gunakan kg (padat), liter (cair), atau satuan hitung standar.",
+          },
+          { status: 400 }
+        );
+      }
+
+      const trimmedName = body.name.trim();
+      const allIngs = await db
+        .select({ id: ingredients.id, name: ingredients.name })
+        .from(ingredients);
+      if (
+        allIngs.some(
+          (i) => i.name.toLowerCase() === trimmedName.toLowerCase()
+        )
+      ) {
+        return NextResponse.json(
+          { error: `Bahan "${trimmedName}" sudah terdaftar.` },
+          { status: 409 }
+        );
+      }
+
+      const initialStock = roundQty(Math.max(0, Number(body.currentStock ?? 0)));
+      const minStockVal = roundQty(Math.max(0, Number(body.minStock ?? 1)));
+      const costVal = Math.max(0, Math.round(Number(body.costPerUnit ?? 0)));
+
       const [created] = await db
         .insert(ingredients)
         .values({
-          name: body.name.trim(),
-          unit: body.unit.trim(),
+          name: trimmedName,
+          unit: normalizedUnit,
           currentStock: initialStock,
-          minStock: Math.max(0, Math.round(body.minStock ?? 20)),
-          costPerUnit: Math.max(0, Math.round(body.costPerUnit ?? 0)),
+          minStock: minStockVal,
+          costPerUnit: costVal,
         })
         .returning();
 
@@ -96,12 +135,22 @@ export async function POST(req: Request) {
           movementType: "RESTOCK",
           delta: initialStock,
           balanceAfter: initialStock,
-          notes: body.notes?.trim() || "Stok awal bahan baru",
+          notes:
+            body.notes?.trim() ||
+            `Stok awal bahan baru (${guard.session.role}: ${guard.session.name})`,
         });
       }
 
       publishEvent({ type: "STOCK_UPDATED" });
       return NextResponse.json({ ingredient: created }, { status: 201 });
+    }
+
+    if (body.action === "ADJUSTMENT") {
+      const editGuard = await assertStaffPermission(
+        "EDIT_INGREDIENTS",
+        "/api/inventory"
+      );
+      if (!editGuard.ok) return editGuard.response;
     }
 
     if (!body.ingredientId || body.delta === undefined) {
@@ -111,7 +160,27 @@ export async function POST(req: Request) {
       );
     }
 
-    const deltaVal = Math.round(body.delta);
+    if (!UUID_PATTERN.test(body.ingredientId)) {
+      return NextResponse.json(
+        { error: "ID bahan tidak valid." },
+        { status: 400 }
+      );
+    }
+
+    const rawDelta = Number(body.delta);
+    if (!Number.isFinite(rawDelta) || rawDelta === 0) {
+      return NextResponse.json(
+        { error: "Jumlah perubahan stok harus berupa angka valid dan bukan 0." },
+        { status: 400 }
+      );
+    }
+    if (body.action === "RESTOCK" && rawDelta < 0) {
+      return NextResponse.json(
+        { error: "Jumlah restock masuk harus lebih besar dari 0." },
+        { status: 400 }
+      );
+    }
+
     const [ing] = await db
       .select()
       .from(ingredients)
@@ -125,28 +194,48 @@ export async function POST(req: Request) {
       );
     }
 
-    const newStock = Math.max(0, ing.currentStock + deltaVal);
+    const inputUnitNorm = body.inputUnit?.trim()
+      ? normalizeUnit(body.inputUnit)
+      : ing.unit;
+    if (!areUnitsCompatible(inputUnitNorm, ing.unit)) {
+      return NextResponse.json(
+        {
+          error: `Satuan input "${inputUnitNorm}" tidak sesuai dengan stok "${ing.name}" (${ing.unit}).`,
+        },
+        { status: 400 }
+      );
+    }
+
+    const deltaInStockUnit = convertQuantity(rawDelta, inputUnitNorm, ing.unit);
+    const newStock = Math.max(0, roundQty(ing.currentStock + deltaInStockUnit));
     const [updated] = await db
       .update(ingredients)
       .set({
         currentStock: newStock,
         minStock:
           body.minStock !== undefined
-            ? Math.max(0, Math.round(body.minStock))
+            ? roundQty(Math.max(0, Number(body.minStock)))
             : ing.minStock,
         updatedAt: sql`NOW()`,
       })
       .where(eq(ingredients.id, ing.id))
       .returning();
 
+    const unitSuffix =
+      inputUnitNorm !== ing.unit
+        ? ` (${formatQty(rawDelta)} ${inputUnitNorm} = ${formatQty(deltaInStockUnit)} ${ing.unit})`
+        : "";
     await db.insert(stockMovements).values({
       ingredientId: ing.id,
       movementType: body.action,
-      delta: deltaVal,
+      delta: deltaInStockUnit,
       balanceAfter: newStock,
-      notes:
+      notes: `${
         body.notes?.trim() ||
-        (body.action === "RESTOCK" ? "Restock masuk" : "Penyesuaian stok"),
+        (body.action === "RESTOCK"
+          ? `Restock masuk (${guard.session.name})`
+          : `Penyesuaian stok (${guard.session.name})`)
+      }${unitSuffix}`,
     });
 
     publishEvent({ type: "STOCK_UPDATED" });

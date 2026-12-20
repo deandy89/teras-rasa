@@ -25,6 +25,7 @@ import {
 import type { VerifiedStaffSession } from "@/types/rbac";
 import { useCartStore } from "@/store/useCartStore";
 import { calculateOrderTotals, formatRupiah } from "@/lib/format";
+import { formatQty } from "@/lib/units";
 import { offlineDb } from "@/lib/offline-db";
 import { useRealtimeEvents } from "@/hooks/useRealtimeEvents";
 import {
@@ -1268,7 +1269,7 @@ export function PosClient({
                     >
                       <span className="font-semibold">{ing.name}</span>
                       <span className="tabular-nums font-bold text-[#B83A2D]">
-                        Sisa {ing.currentStock} {ing.unit}
+                        Sisa {formatQty(ing.currentStock)} {ing.unit}
                       </span>
                     </div>
                   ))}

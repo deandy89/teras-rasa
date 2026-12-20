@@ -51,8 +51,8 @@ CREATE TABLE IF NOT EXISTS ingredients (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   name VARCHAR(120) NOT NULL UNIQUE,
   unit VARCHAR(24) NOT NULL,
-  current_stock INTEGER NOT NULL DEFAULT 0,
-  min_stock INTEGER NOT NULL DEFAULT 50,
+  current_stock DOUBLE PRECISION NOT NULL DEFAULT 0,
+  min_stock DOUBLE PRECISION NOT NULL DEFAULT 50,
   cost_per_unit INTEGER NOT NULL DEFAULT 0,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -61,7 +61,8 @@ CREATE TABLE IF NOT EXISTS menu_recipes (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   menu_item_id UUID NOT NULL REFERENCES menu_items(id) ON DELETE CASCADE,
   ingredient_id UUID NOT NULL REFERENCES ingredients(id) ON DELETE CASCADE,
-  quantity_needed INTEGER NOT NULL
+  quantity_needed DOUBLE PRECISION NOT NULL,
+  usage_unit VARCHAR(24)
 );
 
 CREATE TABLE IF NOT EXISTS orders (
@@ -136,8 +137,8 @@ CREATE TABLE IF NOT EXISTS stock_movements (
   ingredient_id UUID NOT NULL REFERENCES ingredients(id) ON DELETE CASCADE,
   order_id UUID REFERENCES orders(id) ON DELETE SET NULL,
   movement_type VARCHAR(30) NOT NULL,
-  delta INTEGER NOT NULL,
-  balance_after INTEGER NOT NULL,
+  delta DOUBLE PRECISION NOT NULL,
+  balance_after DOUBLE PRECISION NOT NULL,
   notes TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -223,6 +224,13 @@ CREATE TABLE IF NOT EXISTS store_settings (
 );
 
 ALTER TABLE menu_items ALTER COLUMN image_url TYPE TEXT;
+ALTER TABLE ingredients ALTER COLUMN current_stock TYPE DOUBLE PRECISION;
+ALTER TABLE ingredients ALTER COLUMN min_stock TYPE DOUBLE PRECISION;
+ALTER TABLE menu_recipes ALTER COLUMN quantity_needed TYPE DOUBLE PRECISION;
+ALTER TABLE menu_recipes ADD COLUMN IF NOT EXISTS usage_unit VARCHAR(24);
+ALTER TABLE stock_movements ALTER COLUMN delta TYPE DOUBLE PRECISION;
+ALTER TABLE stock_movements ALTER COLUMN balance_after TYPE DOUBLE PRECISION;
+UPDATE menu_recipes SET usage_unit = i.unit FROM ingredients i WHERE menu_recipes.ingredient_id = i.id AND menu_recipes.usage_unit IS NULL;
 `;
 
 async function seedInitialData() {
@@ -266,16 +274,16 @@ async function seedInitialData() {
     .values([
       { name: "Beras", unit: "porsi", currentStock: 50, minStock: 80, costPerUnit: 3500 },
       { name: "Kopi Robusta", unit: "shot", currentStock: 40, minStock: 60, costPerUnit: 4000 },
-      { name: "Kopi Arabika Gayo", unit: "gram", currentStock: 1800, minStock: 500, costPerUnit: 250 },
-      { name: "Kopi Luwak", unit: "gram", currentStock: 600, minStock: 200, costPerUnit: 850 },
-      { name: "Susu Segar", unit: "ml", currentStock: 1400, minStock: 2000, costPerUnit: 22 },
-      { name: "Gula Aren Cair", unit: "ml", currentStock: 900, minStock: 1200, costPerUnit: 35 },
+      { name: "Kopi Arabika Gayo", unit: "kg", currentStock: 1.8, minStock: 0.5, costPerUnit: 250000 },
+      { name: "Kopi Luwak", unit: "kg", currentStock: 0.6, minStock: 0.2, costPerUnit: 850000 },
+      { name: "Susu Segar", unit: "liter", currentStock: 1.4, minStock: 2.0, costPerUnit: 22000 },
+      { name: "Gula Aren Cair", unit: "liter", currentStock: 0.9, minStock: 1.2, costPerUnit: 35000 },
       { name: "Teh Melati", unit: "kantong", currentStock: 75, minStock: 100, costPerUnit: 1200 },
       { name: "Jahe Merah & Rempah", unit: "porsi", currentStock: 120, minStock: 40, costPerUnit: 3000 },
       { name: "Pisang Kepok", unit: "sisir", currentStock: 35, minStock: 10, costPerUnit: 6000 },
       { name: "Roti Tawar Tebal", unit: "lapis", currentStock: 90, minStock: 25, costPerUnit: 2500 },
       { name: "Tahu Putih", unit: "pcs", currentStock: 180, minStock: 60, costPerUnit: 800 },
-      { name: "Daging Ayam Fillet", unit: "gram", currentStock: 6500, minStock: 1500, costPerUnit: 55 },
+      { name: "Daging Ayam Fillet", unit: "kg", currentStock: 6.5, minStock: 1.5, costPerUnit: 55000 },
       { name: "Telur Ayam", unit: "butir", currentStock: 110, minStock: 30, costPerUnit: 2200 },
       { name: "Bumbu Rempah Teras", unit: "porsi", currentStock: 140, minStock: 35, costPerUnit: 2000 },
     ])
@@ -442,37 +450,37 @@ async function seedInitialData() {
 
   const menuMap = new Map(insertedMenu.map((m) => [m.name, m]));
 
-  // 5. Seed Menu Recipes (automatic ingredient deduction mapping)
-  const recipeSpecs: Array<[string, string, number]> = [
-    ["Kopi Tubruk Gayo", "Kopi Arabika Gayo", 18],
-    ["Es Kopi Susu Teras", "Kopi Robusta", 1],
-    ["Es Kopi Susu Teras", "Susu Segar", 120],
-    ["Es Kopi Susu Teras", "Gula Aren Cair", 25],
-    ["Kopi Luwak", "Kopi Luwak", 15],
-    ["Kopi Lanang", "Kopi Arabika Gayo", 20],
-    ["Kopi Sembrung", "Kopi Robusta", 1],
-    ["Es Teh Manis", "Teh Melati", 1],
-    ["Wedang Ronde", "Jahe Merah & Rempah", 1],
-    ["Wedang Jahe Rempah", "Jahe Merah & Rempah", 1],
-    ["Teh Tarik Pandan", "Teh Melati", 1],
-    ["Teh Tarik Pandan", "Susu Segar", 100],
-    ["Pisang Goreng", "Pisang Kepok", 1],
-    ["Pisang Goreng", "Gula Aren Cair", 15],
-    ["Roti Bakar", "Roti Tawar Tebal", 2],
-    ["Tahu Bulat", "Tahu Putih", 6],
-    ["Sate Ayam Teras", "Daging Ayam Fillet", 150],
-    ["Sate Ayam Teras", "Bumbu Rempah Teras", 1],
-    ["Nasi Goreng Kampung", "Beras", 1],
-    ["Nasi Goreng Kampung", "Telur Ayam", 1],
-    ["Nasi Goreng Kampung", "Bumbu Rempah Teras", 1],
-    ["Nasi Goreng Teras", "Beras", 1],
-    ["Nasi Goreng Teras", "Daging Ayam Fillet", 100],
-    ["Nasi Goreng Teras", "Telur Ayam", 2],
-    ["Nasi Goreng Teras", "Bumbu Rempah Teras", 1],
+  // 5. Seed Menu Recipes (automatic ingredient deduction mapping with explicit recipe usage units)
+  const recipeSpecs: Array<[string, string, number, string]> = [
+    ["Kopi Tubruk Gayo", "Kopi Arabika Gayo", 18, "gram"],
+    ["Es Kopi Susu Teras", "Kopi Robusta", 1, "shot"],
+    ["Es Kopi Susu Teras", "Susu Segar", 120, "ml"],
+    ["Es Kopi Susu Teras", "Gula Aren Cair", 25, "ml"],
+    ["Kopi Luwak", "Kopi Luwak", 15, "gram"],
+    ["Kopi Lanang", "Kopi Arabika Gayo", 20, "gram"],
+    ["Kopi Sembrung", "Kopi Robusta", 1, "shot"],
+    ["Es Teh Manis", "Teh Melati", 1, "kantong"],
+    ["Wedang Ronde", "Jahe Merah & Rempah", 1, "porsi"],
+    ["Wedang Jahe Rempah", "Jahe Merah & Rempah", 1, "porsi"],
+    ["Teh Tarik Pandan", "Teh Melati", 1, "kantong"],
+    ["Teh Tarik Pandan", "Susu Segar", 100, "ml"],
+    ["Pisang Goreng", "Pisang Kepok", 1, "sisir"],
+    ["Pisang Goreng", "Gula Aren Cair", 15, "ml"],
+    ["Roti Bakar", "Roti Tawar Tebal", 2, "lapis"],
+    ["Tahu Bulat", "Tahu Putih", 6, "pcs"],
+    ["Sate Ayam Teras", "Daging Ayam Fillet", 150, "gram"],
+    ["Sate Ayam Teras", "Bumbu Rempah Teras", 1, "porsi"],
+    ["Nasi Goreng Kampung", "Beras", 1, "porsi"],
+    ["Nasi Goreng Kampung", "Telur Ayam", 1, "butir"],
+    ["Nasi Goreng Kampung", "Bumbu Rempah Teras", 1, "porsi"],
+    ["Nasi Goreng Teras", "Beras", 1, "porsi"],
+    ["Nasi Goreng Teras", "Daging Ayam Fillet", 100, "gram"],
+    ["Nasi Goreng Teras", "Telur Ayam", 2, "butir"],
+    ["Nasi Goreng Teras", "Bumbu Rempah Teras", 1, "porsi"],
   ];
 
   const recipeRows = recipeSpecs
-    .map(([menuName, ingName, qty]) => {
+    .map(([menuName, ingName, qty, usageUnit]) => {
       const m = menuMap.get(menuName);
       const ingId = ingMap.get(ingName);
       if (!m || !ingId) return null;
@@ -480,6 +488,7 @@ async function seedInitialData() {
         menuItemId: m.id,
         ingredientId: ingId,
         quantityNeeded: qty,
+        usageUnit,
       };
     })
     .filter((row): row is NonNullable<typeof row> => row !== null);

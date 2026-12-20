@@ -1,5 +1,6 @@
 import {
   boolean,
+  doublePrecision,
   integer,
   jsonb,
   pgTable,
@@ -44,8 +45,8 @@ export const ingredients = pgTable("ingredients", {
   id: uuid("id").defaultRandom().primaryKey(),
   name: varchar("name", { length: 120 }).notNull().unique(),
   unit: varchar("unit", { length: 24 }).notNull(),
-  currentStock: integer("current_stock").notNull().default(0),
-  minStock: integer("min_stock").notNull().default(50),
+  currentStock: doublePrecision("current_stock").notNull().default(0),
+  minStock: doublePrecision("min_stock").notNull().default(50),
   costPerUnit: integer("cost_per_unit").notNull().default(0),
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 });
@@ -58,7 +59,8 @@ export const menuRecipes = pgTable("menu_recipes", {
   ingredientId: uuid("ingredient_id")
     .notNull()
     .references(() => ingredients.id, { onDelete: "cascade" }),
-  quantityNeeded: integer("quantity_needed").notNull(),
+  quantityNeeded: doublePrecision("quantity_needed").notNull(),
+  usageUnit: varchar("usage_unit", { length: 24 }),
 });
 
 // 1. Pesanan Utama (Blueprint Section 6)
@@ -152,8 +154,8 @@ export const stockMovements = pgTable("stock_movements", {
     onDelete: "set null",
   }),
   movementType: varchar("movement_type", { length: 30 }).notNull(), // 'RESTOCK' | 'USAGE_SALE' | 'ADJUSTMENT'
-  delta: integer("delta").notNull(),
-  balanceAfter: integer("balance_after").notNull(),
+  delta: doublePrecision("delta").notNull(),
+  balanceAfter: doublePrecision("balance_after").notNull(),
   notes: text("notes"),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });

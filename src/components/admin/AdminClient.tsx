@@ -36,9 +36,24 @@ import {
 } from "lucide-react";
 import { compressImageFileToDataUrl, decodeQrisFromImageFile } from "@/lib/client-image";
 import { formatDateId, formatRupiah, formatTimeShort } from "@/lib/format";
+import {
+  formatQty,
+  formatStockEquivalent,
+  getDefaultRecipeUnit,
+} from "@/lib/units";
 import { useRealtimeEvents } from "@/hooks/useRealtimeEvents";
 import { CornerOrnaments } from "@/components/heritage/HeritageUI";
 import { QrCodeCanvas } from "@/components/shared/QrCodeCanvas";
+import {
+  CreateIngredientModal,
+  EditIngredientModal,
+  RestockIngredientModal,
+  type IngredientItem,
+} from "@/components/shared/IngredientModals";
+import {
+  RecipeBuilderFields,
+  type RecipeDraftItem,
+} from "@/components/shared/RecipeBuilderFields";
 import { UsersPinManager } from "@/components/admin/UsersPinManager";
 import type { VerifiedStaffSession } from "@/types/rbac";
 
@@ -137,6 +152,8 @@ interface MenuItemAdmin {
     ingredientId: string;
     ingredientName: string;
     unit: string;
+    usageUnit?: string;
+    stockUnit?: string;
     quantityNeeded: number;
     currentStock: number;
   }>;
@@ -150,15 +167,7 @@ interface CategoryAdmin {
   menuCount?: number;
 }
 
-interface IngredientAdmin {
-  id: string;
-  name: string;
-  unit: string;
-  currentStock: number;
-  minStock: number;
-  costPerUnit: number;
-  status: string;
-}
+type IngredientAdmin = IngredientItem;
 
 interface StockMovementAdmin {
   id: string;
@@ -237,7 +246,7 @@ export function AdminClient({
     prepStation: "BAR" as "BAR" | "KITCHEN",
     isAvailable: true,
     isFavorite: false,
-    recipes: [] as Array<{ ingredientId: string; quantityNeeded: number }>,
+    recipes: [] as RecipeDraftItem[],
   });
 
   // Category manager modal state
@@ -262,16 +271,9 @@ export function AdminClient({
   const [restockTarget, setRestockTarget] = useState<IngredientAdmin | null>(
     null
   );
-  const [restockDelta, setRestockDelta] = useState("50");
-  const [restockNote, setRestockNote] = useState("Restock supplier masuk");
+  const [editIngredientTarget, setEditIngredientTarget] =
+    useState<IngredientAdmin | null>(null);
   const [newIngredientOpen, setNewIngredientOpen] = useState(false);
-  const [newIngForm, setNewIngForm] = useState({
-    name: "",
-    unit: "gram",
-    currentStock: "100",
-    minStock: "30",
-    costPerUnit: "500",
-  });
 
   // Table create state
   const [newTableLabel, setNewTableLabel] = useState("");
@@ -506,6 +508,7 @@ export function AdminClient({
       recipes: item.recipes.map((r) => ({
         ingredientId: r.ingredientId,
         quantityNeeded: r.quantityNeeded,
+        usageUnit: r.usageUnit ?? getDefaultRecipeUnit(r.stockUnit ?? r.unit),
       })),
     });
     setMenuModalOpen(true);
@@ -755,50 +758,6 @@ export function AdminClient({
       body: JSON.stringify({ isAvailable: !item.isAvailable }),
     });
     loadAll();
-  };
-
-  const submitRestock = async () => {
-    if (!restockTarget) return;
-    const res = await fetch("/api/inventory", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        action: "RESTOCK",
-        ingredientId: restockTarget.id,
-        delta: Number(restockDelta || 0),
-        notes: restockNote,
-      }),
-    });
-    if (res.ok) {
-      setRestockTarget(null);
-      await loadAll();
-    }
-  };
-
-  const createIngredient = async () => {
-    const res = await fetch("/api/inventory", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        action: "CREATE",
-        name: newIngForm.name,
-        unit: newIngForm.unit,
-        currentStock: Number(newIngForm.currentStock || 0),
-        minStock: Number(newIngForm.minStock || 20),
-        costPerUnit: Number(newIngForm.costPerUnit || 0),
-      }),
-    });
-    if (res.ok) {
-      setNewIngredientOpen(false);
-      setNewIngForm({
-        name: "",
-        unit: "gram",
-        currentStock: "100",
-        minStock: "30",
-        costPerUnit: "500",
-      });
-      await loadAll();
-    }
   };
 
   const createTable = async () => {
@@ -1512,10 +1471,10 @@ export function AdminClient({
                         <tr key={ing.id}>
                           <td className="px-4 py-3 font-semibold">{ing.name}</td>
                           <td className="tabular-nums px-4 py-3">
-                            {ing.currentStock} {ing.unit}
+                            {formatQty(ing.currentStock)} {ing.unit}
                           </td>
                           <td className="tabular-nums px-4 py-3 text-[#6C5547]">
-                            {ing.minStock} {ing.unit}
+                            {formatQty(ing.minStock)} {ing.unit}
                           </td>
                           <td className="px-4 py-3">
                             <span
@@ -1536,11 +1495,10 @@ export function AdminClient({
                                   ...ing,
                                   costPerUnit: 0,
                                 });
-                                setRestockDelta("50");
                               }}
                               className="rounded-lg border border-[#E5D9C7] bg-[#F5EFE6] px-3 py-1 text-xs font-semibold hover:border-[#B0894C]"
                             >
-                              Restock
+                              Isi Stok
                             </button>
                           </td>
                         </tr>
@@ -1707,7 +1665,8 @@ export function AdminClient({
                               >
                                 {r.ingredientName}:{" "}
                                 <strong className="tabular-nums">
-                                  {r.quantityNeeded} {r.unit}
+                                  {formatQty(r.quantityNeeded)}{" "}
+                                  {r.usageUnit || r.unit}
                                 </strong>
                               </span>
                             ))}
@@ -1763,46 +1722,75 @@ export function AdminClient({
                     <th className="px-4 py-2.5">Stok Saat Ini</th>
                     <th className="px-4 py-2.5">Minimal</th>
                     <th className="px-4 py-2.5">Status</th>
-                    <th className="px-4 py-2.5 text-right">Restock</th>
+                    <th className="px-4 py-2.5 text-right">Aksi</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#E5D9C7]">
-                  {ingredients.map((ing) => (
-                    <tr key={ing.id}>
-                      <td className="px-4 py-2.5 font-semibold">{ing.name}</td>
-                      <td className="tabular-nums px-4 py-2.5 font-bold">
-                        {ing.currentStock} {ing.unit}
-                      </td>
-                      <td className="tabular-nums px-4 py-2.5 text-[#6C5547]">
-                        {ing.minStock} {ing.unit}
-                      </td>
-                      <td className="px-4 py-2.5">
-                        <span
-                          className={`rounded-full px-2.5 py-0.5 text-xs font-bold ${
-                            ing.status === "AMAN"
-                              ? "bg-[#2E6F40]/15 text-[#2E6F40]"
-                              : ing.status === "HABIS"
-                                ? "bg-[#B83A2D]/15 text-[#B83A2D]"
-                                : "bg-[#C87D28]/15 text-[#C87D28]"
-                          }`}
-                        >
-                          {ing.status}
-                        </span>
-                      </td>
-                      <td className="px-4 py-2.5 text-right">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setRestockTarget(ing);
-                            setRestockDelta("50");
-                          }}
-                          className="rounded-lg bg-[#3B281E] px-3 py-1 text-xs font-semibold text-[#FAF6F0] hover:bg-[#2a1c14]"
-                        >
-                          + Restock
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
+                  {ingredients.map((ing) => {
+                    const equiv = formatStockEquivalent(
+                      ing.currentStock,
+                      ing.unit
+                    );
+                    return (
+                      <tr key={ing.id}>
+                        <td className="px-4 py-2.5">
+                          <div className="font-semibold">{ing.name}</div>
+                          {ing.costPerUnit > 0 ? (
+                            <div className="tabular-nums text-[10px] text-[#6C5547]">
+                              Modal: {formatRupiah(ing.costPerUnit)} / {ing.unit}
+                            </div>
+                          ) : null}
+                        </td>
+                        <td className="tabular-nums px-4 py-2.5">
+                          <div className="font-bold">
+                            {formatQty(ing.currentStock)} {ing.unit}
+                          </div>
+                          {equiv ? (
+                            <div className="text-[10px] text-[#6C5547]">
+                              ({equiv})
+                            </div>
+                          ) : null}
+                        </td>
+                        <td className="tabular-nums px-4 py-2.5 text-[#6C5547]">
+                          {formatQty(ing.minStock)} {ing.unit}
+                        </td>
+                        <td className="px-4 py-2.5">
+                          <span
+                            className={`rounded-full px-2.5 py-0.5 text-xs font-bold ${
+                              ing.status === "AMAN"
+                                ? "bg-[#2E6F40]/15 text-[#2E6F40]"
+                                : ing.status === "HABIS"
+                                  ? "bg-[#B83A2D]/15 text-[#B83A2D]"
+                                  : "bg-[#C87D28]/15 text-[#C87D28]"
+                            }`}
+                          >
+                            {ing.status}
+                          </span>
+                        </td>
+                        <td className="px-4 py-2.5 text-right">
+                          <div className="inline-flex items-center justify-end gap-1.5">
+                            {isOwner ? (
+                              <button
+                                type="button"
+                                onClick={() => setEditIngredientTarget(ing)}
+                                className="inline-flex items-center gap-1 rounded-lg border border-[#D8CBB8] bg-[#FAF6F0] px-2.5 py-1 text-xs font-semibold text-[#3B281E] hover:border-[#B0894C]"
+                              >
+                                <Pencil className="h-3 w-3 text-[#936F37]" />
+                                Edit
+                              </button>
+                            ) : null}
+                            <button
+                              type="button"
+                              onClick={() => setRestockTarget(ing)}
+                              className="rounded-lg bg-[#3B281E] px-3 py-1 text-xs font-semibold text-[#FAF6F0] hover:bg-[#2a1c14]"
+                            >
+                              + Isi Stok
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -1838,10 +1826,13 @@ export function AdminClient({
                             mv.delta >= 0 ? "text-[#2E6F40]" : "text-[#B83A2D]"
                           }`}
                         >
-                          {mv.delta >= 0 ? `+${mv.delta}` : mv.delta} {mv.unit}
+                          {mv.delta >= 0
+                            ? `+${formatQty(mv.delta)}`
+                            : formatQty(mv.delta)}{" "}
+                          {mv.unit}
                         </td>
                         <td className="tabular-nums py-2">
-                          {mv.balanceAfter} {mv.unit}
+                          {formatQty(mv.balanceAfter)} {mv.unit}
                         </td>
                         <td className="py-2 text-[#6C5547]">{mv.notes}</td>
                       </tr>
@@ -2948,73 +2939,13 @@ export function AdminClient({
               </div>
 
               {/* Recipe Builder */}
-              <div className="rounded-xl border border-[#E5D9C7] bg-[#F5EFE6] p-3">
-                <div className="flex items-center justify-between">
-                  <span className="font-bold">Komposisi Bahan Resep</span>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setMenuForm({
-                        ...menuForm,
-                        recipes: [
-                          ...menuForm.recipes,
-                          {
-                            ingredientId: ingredients[0]?.id ?? "",
-                            quantityNeeded: 1,
-                          },
-                        ],
-                      })
-                    }
-                    className="rounded-lg bg-[#3B281E] px-2.5 py-1 text-[11px] font-semibold text-white"
-                  >
-                    + Bahan
-                  </button>
-                </div>
-                <div className="mt-2 space-y-2">
-                  {menuForm.recipes.map((r, idx) => (
-                    <div key={idx} className="flex items-center gap-2">
-                      <select
-                        value={r.ingredientId}
-                        onChange={(e) => {
-                          const next = [...menuForm.recipes];
-                          next[idx].ingredientId = e.target.value;
-                          setMenuForm({ ...menuForm, recipes: next });
-                        }}
-                        className="flex-1 rounded-lg border border-[#E5D9C7] bg-white px-2 py-1.5 text-xs"
-                      >
-                        {ingredients.map((ing) => (
-                          <option key={ing.id} value={ing.id}>
-                            {ing.name} ({ing.unit})
-                          </option>
-                        ))}
-                      </select>
-                      <input
-                        type="number"
-                        min={1}
-                        value={r.quantityNeeded}
-                        onChange={(e) => {
-                          const next = [...menuForm.recipes];
-                          next[idx].quantityNeeded = Number(e.target.value || 1);
-                          setMenuForm({ ...menuForm, recipes: next });
-                        }}
-                        className="tabular-nums w-20 rounded-lg border border-[#E5D9C7] bg-white px-2 py-1.5 text-xs"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const next = menuForm.recipes.filter(
-                            (_, i) => i !== idx
-                          );
-                          setMenuForm({ ...menuForm, recipes: next });
-                        }}
-                        className="rounded-lg p-1 text-[#B83A2D]"
-                      >
-                        <X className="h-4 w-4" />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              </div>
+              <RecipeBuilderFields
+                recipes={menuForm.recipes}
+                ingredients={ingredients}
+                onChange={(next) =>
+                  setMenuForm({ ...menuForm, recipes: next })
+                }
+              />
 
               {menuModalError ? (
                 <div className="rounded-xl border border-[#B83A2D]/35 bg-[#B83A2D]/10 px-3 py-2 text-xs font-semibold text-[#B83A2D]">
@@ -3345,130 +3276,23 @@ export function AdminClient({
         </div>
       ) : null}
 
-      {/* Restock Modal */}
-      {restockTarget ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#3B281E]/60 p-4">
-          <div className="card-heritage relative w-full max-w-sm p-5">
-            <button
-              type="button"
-              onClick={() => setRestockTarget(null)}
-              className="absolute top-3.5 right-3.5 rounded-lg p-1"
-            >
-              <X className="h-4 w-4" />
-            </button>
-            <h3 className="font-editorial text-xl font-bold">
-              Restock {restockTarget.name}
-            </h3>
-            <p className="text-xs text-[#6C5547]">
-              Stok saat ini: {restockTarget.currentStock} {restockTarget.unit}
-            </p>
-            <div className="mt-3 space-y-3 text-xs">
-              <div>
-                <label className="font-semibold">
-                  Jumlah Masuk ({restockTarget.unit})
-                </label>
-                <input
-                  type="number"
-                  value={restockDelta}
-                  onChange={(e) => setRestockDelta(e.target.value)}
-                  className="tabular-nums mt-1 w-full rounded-xl border border-[#E5D9C7] bg-[#F5EFE6] px-3 py-2 text-sm font-bold"
-                />
-              </div>
-              <div>
-                <label className="font-semibold">Catatan</label>
-                <input
-                  type="text"
-                  value={restockNote}
-                  onChange={(e) => setRestockNote(e.target.value)}
-                  className="mt-1 w-full rounded-xl border border-[#E5D9C7] bg-[#F5EFE6] px-3 py-2 text-xs"
-                />
-              </div>
-              <button
-                type="button"
-                onClick={submitRestock}
-                className="w-full rounded-xl bg-[#3B281E] py-2.5 text-xs font-bold text-[#FAF6F0] uppercase"
-              >
-                Simpan Restock
-              </button>
-            </div>
-          </div>
-        </div>
-      ) : null}
-
-      {/* New Ingredient Modal */}
-      {newIngredientOpen ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#3B281E]/60 p-4">
-          <div className="card-heritage relative w-full max-w-sm p-5">
-            <button
-              type="button"
-              onClick={() => setNewIngredientOpen(false)}
-              className="absolute top-3.5 right-3.5 rounded-lg p-1"
-            >
-              <X className="h-4 w-4" />
-            </button>
-            <h3 className="font-editorial text-xl font-bold">
-              Tambah Bahan Baku Baru
-            </h3>
-            <div className="mt-3 space-y-3 text-xs">
-              <div>
-                <label className="font-semibold">Nama Bahan</label>
-                <input
-                  type="text"
-                  value={newIngForm.name}
-                  onChange={(e) =>
-                    setNewIngForm({ ...newIngForm, name: e.target.value })
-                  }
-                  className="mt-1 w-full rounded-xl border border-[#E5D9C7] bg-[#F5EFE6] px-3 py-2 text-sm"
-                />
-              </div>
-              <div className="grid grid-cols-2 gap-2">
-                <div>
-                  <label className="font-semibold">Satuan</label>
-                  <input
-                    type="text"
-                    value={newIngForm.unit}
-                    onChange={(e) =>
-                      setNewIngForm({ ...newIngForm, unit: e.target.value })
-                    }
-                    className="mt-1 w-full rounded-xl border border-[#E5D9C7] bg-[#F5EFE6] px-3 py-2 text-sm"
-                  />
-                </div>
-                <div>
-                  <label className="font-semibold">Stok Awal</label>
-                  <input
-                    type="number"
-                    value={newIngForm.currentStock}
-                    onChange={(e) =>
-                      setNewIngForm({
-                        ...newIngForm,
-                        currentStock: e.target.value,
-                      })
-                    }
-                    className="tabular-nums mt-1 w-full rounded-xl border border-[#E5D9C7] bg-[#F5EFE6] px-3 py-2 text-sm"
-                  />
-                </div>
-              </div>
-              <div>
-                <label className="font-semibold">Batas Minimum Peringatan</label>
-                <input
-                  type="number"
-                  value={newIngForm.minStock}
-                  onChange={(e) =>
-                    setNewIngForm({ ...newIngForm, minStock: e.target.value })
-                  }
-                  className="tabular-nums mt-1 w-full rounded-xl border border-[#E5D9C7] bg-[#F5EFE6] px-3 py-2 text-sm"
-                />
-              </div>
-              <button
-                type="button"
-                onClick={createIngredient}
-                className="w-full rounded-xl bg-[#B0894C] py-2.5 text-xs font-bold text-[#FAF6F0] uppercase"
-              >
-                Simpan Bahan
-              </button>
-            </div>
-          </div>
-        </div>
+      {/* Inventory Modals */}
+      <RestockIngredientModal
+        target={restockTarget}
+        onClose={() => setRestockTarget(null)}
+        onSaved={loadAll}
+      />
+      <CreateIngredientModal
+        open={newIngredientOpen}
+        onClose={() => setNewIngredientOpen(false)}
+        onCreated={loadAll}
+      />
+      {isOwner ? (
+        <EditIngredientModal
+          ingredient={editIngredientTarget}
+          onClose={() => setEditIngredientTarget(null)}
+          onSaved={loadAll}
+        />
       ) : null}
 
       {/* Owner-only QR Pairing Modal for Teras Rasa QRIS Listener */}

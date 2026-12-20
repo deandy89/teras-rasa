@@ -11,8 +11,10 @@ export type ModulePermission =
   | "KDS_DISPLAY"
   | "ADVANCE_TICKET_STATUS"
   | "VIEW_RECIPE_NOTES"
+  | "EDIT_RECIPES"
   | "MENU_AND_RECIPES"
   | "INVENTORY_AND_RESTOCK"
+  | "EDIT_INGREDIENTS"
   | "TABLES_AND_QR_MANAGEMENT"
   | "DAILY_REPORTS"
   | "QRIS_AUDIT_LOGS"
@@ -62,6 +64,8 @@ export const TERAS_RASA_ROLE_MATRIX: Record<Role, RolePolicy> = {
       "KDS_DISPLAY",
       "ADVANCE_TICKET_STATUS",
       "VIEW_RECIPE_NOTES",
+      "INVENTORY_AND_RESTOCK",
+      "EDIT_RECIPES",
     ],
   },
   MANAGER: {
@@ -72,6 +76,7 @@ export const TERAS_RASA_ROLE_MATRIX: Record<Role, RolePolicy> = {
     loginMethod: "PASSWORD",
     permissions: [
       "MENU_AND_RECIPES",
+      "EDIT_RECIPES",
       "INVENTORY_AND_RESTOCK",
       "TABLES_AND_QR_MANAGEMENT",
       "DAILY_REPORTS",
@@ -93,8 +98,10 @@ export const TERAS_RASA_ROLE_MATRIX: Record<Role, RolePolicy> = {
       "KDS_DISPLAY",
       "ADVANCE_TICKET_STATUS",
       "VIEW_RECIPE_NOTES",
+      "EDIT_RECIPES",
       "MENU_AND_RECIPES",
       "INVENTORY_AND_RESTOCK",
+      "EDIT_INGREDIENTS",
       "TABLES_AND_QR_MANAGEMENT",
       "DAILY_REPORTS",
       "QRIS_AUDIT_LOGS",

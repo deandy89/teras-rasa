@@ -421,7 +421,146 @@ async function runSuite() {
     body: JSON.stringify({ orderStatus: "BATAL" }),
   });
   assert.equal(voidAttempt.status, 403);
-  console.log("PASS [5/7]: KITCHEN KDS flow & void restriction");
+
+  // Kitchen inventory access: stock deduction unit conversion check (1.8 kg - 18 gram = 1.782 kg)
+  const kitchenInvRes = await fetch(`${BASE}/api/inventory`, {
+    headers: { Cookie: kitchenCookie },
+  });
+  assert.equal(kitchenInvRes.status, 200);
+  const kitchenInv = await kitchenInvRes.json();
+  const arabikaIng = kitchenInv.ingredients.find(
+    (i) => i.name === "Kopi Arabika Gayo"
+  );
+  assert.ok(arabikaIng);
+  assert.equal(arabikaIng.unit, "kg");
+  assert.equal(arabikaIng.currentStock, 1.782);
+
+  // Kitchen can create solid (kg) & liquid (liter) ingredients and restock in gram/ml
+  const createSolidRes = await fetch(`${BASE}/api/inventory`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Cookie: kitchenCookie },
+    body: JSON.stringify({
+      action: "CREATE",
+      name: "Gula Pasir CI",
+      unit: "kg",
+      currentStock: 2.5,
+      minStock: 0.5,
+    }),
+  });
+  assert.equal(createSolidRes.status, 201);
+  const gulaCi = (await createSolidRes.json()).ingredient;
+  assert.equal(gulaCi.unit, "kg");
+
+  const createLiquidRes = await fetch(`${BASE}/api/inventory`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Cookie: kitchenCookie },
+    body: JSON.stringify({
+      action: "CREATE",
+      name: "Sirup Pandan CI",
+      unit: "liter",
+      currentStock: 1,
+      minStock: 0.25,
+    }),
+  });
+  assert.equal(createLiquidRes.status, 201);
+  const sirupCi = (await createLiquidRes.json()).ingredient;
+  assert.equal(sirupCi.unit, "liter");
+
+  // Kitchen restocks Gula Pasir CI with 500 gram -> becomes 3 kg
+  const restockGramRes = await fetch(`${BASE}/api/inventory`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Cookie: kitchenCookie },
+    body: JSON.stringify({
+      action: "RESTOCK",
+      ingredientId: gulaCi.id,
+      delta: 500,
+      inputUnit: "gram",
+      notes: "Isi ulang dapur 500g",
+    }),
+  });
+  assert.equal(restockGramRes.status, 200);
+  assert.equal((await restockGramRes.json()).ingredient.currentStock, 3);
+
+  // Kitchen CANNOT edit/delete master ingredients or create/delete menus (403)
+  assert.equal(
+    (
+      await fetch(`${BASE}/api/inventory/${gulaCi.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", Cookie: kitchenCookie },
+        body: JSON.stringify({ name: "Gula Pasir Hack" }),
+      })
+    ).status,
+    403
+  );
+  assert.equal(
+    (
+      await fetch(`${BASE}/api/menu`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: kitchenCookie },
+        body: JSON.stringify({
+          categoryId: menuJson.categories[0].id,
+          name: "Menu Kitchen",
+          price: 10000,
+        }),
+      })
+    ).status,
+    403
+  );
+
+  // Incompatible recipe unit rejected (liter on solid kg ingredient -> 400)
+  assert.equal(
+    (
+      await fetch(`${BASE}/api/menu/${kopi.id}/recipes`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", Cookie: kitchenCookie },
+        body: JSON.stringify({
+          recipes: [
+            { ingredientId: gulaCi.id, quantityNeeded: 10, usageUnit: "liter" },
+          ],
+        }),
+      })
+    ).status,
+    400
+  );
+
+  // Kitchen CAN edit recipes using gram (solid) and ml (liquid)
+  const kitchenRecipeRes = await fetch(`${BASE}/api/menu/${kopi.id}/recipes`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json", Cookie: kitchenCookie },
+    body: JSON.stringify({
+      recipes: [
+        { ingredientId: arabikaIng.id, quantityNeeded: 18, usageUnit: "gram" },
+        { ingredientId: gulaCi.id, quantityNeeded: 20, usageUnit: "gram" },
+        { ingredientId: sirupCi.id, quantityNeeded: 15, usageUnit: "ml" },
+      ],
+    }),
+  });
+  assert.equal(kitchenRecipeRes.status, 200);
+
+  // Verify GET /api/menu returns usageUnit in gram/ml cleanly
+  const updatedMenuAfterKitchen = await (await fetch(`${BASE}/api/menu`)).json();
+  const updatedKopi = updatedMenuAfterKitchen.menuItems.find((m) => m.id === kopi.id);
+  assert.equal(
+    updatedKopi.recipes.find((r) => r.ingredientId === sirupCi.id)?.usageUnit,
+    "ml"
+  );
+
+  // Restore original recipe on kopi
+  assert.equal(
+    (
+      await fetch(`${BASE}/api/menu/${kopi.id}/recipes`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", Cookie: kitchenCookie },
+        body: JSON.stringify({
+          recipes: [
+            { ingredientId: arabikaIng.id, quantityNeeded: 18, usageUnit: "gram" },
+          ],
+        }),
+      })
+    ).status,
+    200
+  );
+  console.log("PASS [5/7]: KITCHEN KDS flow, ingredient refill (kg/L <-> g/ml) & recipe edit");
 
   // 6. MANAGER Restriction
   const managerLogin = await fetch(`${BASE}/api/auth/login`, {
@@ -699,6 +838,64 @@ async function runSuite() {
       })
     ).status,
     403
+  );
+
+  // Owner-only Edit & Delete Ingredients (Manager blocked 403)
+  assert.equal(
+    (
+      await fetch(`${BASE}/api/inventory/${gulaCi.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", Cookie: managerCookie },
+        body: JSON.stringify({ name: "Gula Manager" }),
+      })
+    ).status,
+    403
+  );
+  const ownerEditIngRes = await fetch(`${BASE}/api/inventory/${gulaCi.id}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json", Cookie: ownerCookie },
+    body: JSON.stringify({
+      name: "Gula Pasir Premium CI",
+      unit: "kg",
+      currentStock: 4.5,
+      minStock: 1.25,
+      costPerUnit: 18000,
+    }),
+  });
+  assert.equal(ownerEditIngRes.status, 200);
+  const editedGula = (await ownerEditIngRes.json()).ingredient;
+  assert.equal(editedGula.name, "Gula Pasir Premium CI");
+  assert.equal(editedGula.currentStock, 4.5);
+
+  // Deleting an ingredient linked to a menu recipe must fail cleanly (400)
+  assert.equal(
+    (
+      await fetch(`${BASE}/api/inventory/${arabikaIng.id}`, {
+        method: "DELETE",
+        headers: { Cookie: ownerCookie },
+      })
+    ).status,
+    400
+  );
+
+  // Clean up unlinked CI test ingredients
+  assert.equal(
+    (
+      await fetch(`${BASE}/api/inventory/${gulaCi.id}`, {
+        method: "DELETE",
+        headers: { Cookie: ownerCookie },
+      })
+    ).status,
+    200
+  );
+  assert.equal(
+    (
+      await fetch(`${BASE}/api/inventory/${sirupCi.id}`, {
+        method: "DELETE",
+        headers: { Cookie: ownerCookie },
+      })
+    ).status,
+    200
   );
 
   // Instant offboarding test
