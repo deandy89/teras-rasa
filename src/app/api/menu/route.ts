@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { asc } from "drizzle-orm";
+import { asc, eq } from "drizzle-orm";
 import { getDb } from "@/db";
 import { ensureDbReady } from "@/db/bootstrap";
 import {
@@ -11,6 +11,9 @@ import {
 } from "@/db/schema";
 import { publishEvent } from "@/lib/events";
 import { assertStaffPermission } from "@/lib/auth";
+import { UUID_PATTERN } from "@/lib/categories";
+import { validateProductImageUrl } from "@/lib/images";
+import { getMerchantQrisConfig } from "@/lib/qris";
 
 export const dynamic = "force-dynamic";
 
@@ -18,25 +21,26 @@ export async function GET() {
   await ensureDbReady();
   const db = getDb();
 
-    const [catRows, menuRows, tableRows, recipeRows, ingredientRows] =
-      await Promise.all([
-        db
-          .select()
-          .from(categories)
-          .orderBy(asc(categories.sortOrder), asc(categories.name)),
-        db.select().from(menuItems).orderBy(asc(menuItems.name)),
-        db.select().from(cafeTables).orderBy(asc(cafeTables.label)),
-        db.select().from(menuRecipes),
-        db.select().from(ingredients),
-      ]);
+  const [catRows, menuRows, tableRows, recipeRows, ingredientRows, qrisConfig] =
+    await Promise.all([
+      db
+        .select()
+        .from(categories)
+        .orderBy(asc(categories.sortOrder), asc(categories.name)),
+      db.select().from(menuItems).orderBy(asc(menuItems.name)),
+      db.select().from(cafeTables).orderBy(asc(cafeTables.label)),
+      db.select().from(menuRecipes),
+      db.select().from(ingredients),
+      getMerchantQrisConfig(),
+    ]);
 
-    const menuCountByCategory = new Map<string, number>();
-    for (const m of menuRows) {
-      menuCountByCategory.set(
-        m.categoryId,
-        (menuCountByCategory.get(m.categoryId) ?? 0) + 1
-      );
-    }
+  const menuCountByCategory = new Map<string, number>();
+  for (const m of menuRows) {
+    menuCountByCategory.set(
+      m.categoryId,
+      (menuCountByCategory.get(m.categoryId) ?? 0) + 1
+    );
+  }
 
   const catMap = new Map(catRows.map((c) => [c.id, c]));
   const ingMap = new Map(ingredientRows.map((i) => [i.id, i]));
@@ -83,6 +87,12 @@ export async function GET() {
     })),
     menuItems: enrichedMenus,
     tables: tableRows,
+    qrisMeta: {
+      merchantName: qrisConfig.merchantName,
+      nmid: qrisConfig.nmid,
+      hasConfiguredQris: qrisConfig.hasConfiguredQris,
+      mode: qrisConfig.mode,
+    },
   });
 }
 
@@ -113,6 +123,35 @@ export async function POST(req: Request) {
       );
     }
 
+    if (!UUID_PATTERN.test(body.categoryId)) {
+      return NextResponse.json(
+        { error: "ID kategori tidak valid." },
+        { status: 400 }
+      );
+    }
+
+    const [catExists] = await db
+      .select({ id: categories.id })
+      .from(categories)
+      .where(eq(categories.id, body.categoryId))
+      .limit(1);
+
+    if (!catExists) {
+      return NextResponse.json(
+        { error: "Kategori yang dipilih tidak ditemukan." },
+        { status: 400 }
+      );
+    }
+
+    let safeImageUrl = "/menu/kopi-tubruk.svg";
+    if (body.imageUrl?.trim()) {
+      const check = validateProductImageUrl(body.imageUrl);
+      if (!check.ok) {
+        return NextResponse.json({ error: check.error }, { status: 400 });
+      }
+      safeImageUrl = check.value;
+    }
+
     const [created] = await db
       .insert(menuItems)
       .values({
@@ -120,7 +159,7 @@ export async function POST(req: Request) {
         name: body.name.trim(),
         description: body.description?.trim() || "",
         price: Math.max(1000, Math.round(body.price)),
-        imageUrl: body.imageUrl?.trim() || "/menu/kopi-tubruk.svg",
+        imageUrl: safeImageUrl,
         prepStation: body.prepStation ?? "BAR",
         isAvailable: body.isAvailable ?? true,
         isFavorite: body.isFavorite ?? false,

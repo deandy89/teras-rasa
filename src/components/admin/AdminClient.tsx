@@ -13,6 +13,7 @@ import {
   Download,
   ExternalLink,
   Home,
+  ImagePlus,
   Lock,
   Package,
   Pencil,
@@ -28,10 +29,12 @@ import {
   Trash2,
   TrendingDown,
   TrendingUp,
+  Upload,
   UserCog,
   Utensils,
   X,
 } from "lucide-react";
+import { compressImageFileToDataUrl, decodeQrisFromImageFile } from "@/lib/client-image";
 import { formatDateId, formatRupiah, formatTimeShort } from "@/lib/format";
 import { useRealtimeEvents } from "@/hooks/useRealtimeEvents";
 import { CornerOrnaments } from "@/components/heritage/HeritageUI";
@@ -222,6 +225,7 @@ export function AdminClient({
   const [menuModalError, setMenuModalError] = useState<string | null>(null);
   const [confirmDeleteMenu, setConfirmDeleteMenu] = useState(false);
   const [menuBusy, setMenuBusy] = useState(false);
+  const [menuImageBusy, setMenuImageBusy] = useState(false);
   const [inlineCategoryOpen, setInlineCategoryOpen] = useState(false);
   const [inlineCategoryName, setInlineCategoryName] = useState("");
   const [menuForm, setMenuForm] = useState({
@@ -332,18 +336,38 @@ export function AdminClient({
   } | null>(null);
   const [pairingLoadingId, setPairingLoadingId] = useState<string | null>(null);
   const [copiedPairingJson, setCopiedPairingJson] = useState(false);
+  const [qrisConfigForm, setQrisConfigForm] = useState({
+    merchantName: "TERAS RASA",
+    nmid: "",
+    staticPayload: "",
+    imageUrl: "",
+  });
+  const [qrisConfigMeta, setQrisConfigMeta] = useState<{
+    hasConfiguredQris: boolean;
+    mode: string;
+    updatedAt: string | null;
+  } | null>(null);
+  const [qrisConfigDirty, setQrisConfigDirty] = useState(false);
+  const [qrisConfigBusy, setQrisConfigBusy] = useState(false);
+  const [qrisDecodeInfo, setQrisDecodeInfo] = useState<string | null>(null);
+  const [qrisConfigFeedback, setQrisConfigFeedback] = useState<string | null>(
+    null
+  );
+  const [qrisConfigError, setQrisConfigError] = useState<string | null>(null);
 
   const loadAll = useCallback(async () => {
     const dashUrl = dateFilter
       ? `/api/admin/dashboard?date=${encodeURIComponent(dateFilter)}`
       : "/api/admin/dashboard";
-    const [dashRes, menuRes, invRes, tblRes, listenerRes] = await Promise.all([
-      fetch(dashUrl),
-      fetch("/api/menu"),
-      fetch("/api/inventory"),
-      fetch("/api/tables"),
-      isOwner ? fetch("/api/admin/listener-devices") : Promise.resolve(null),
-    ]);
+    const [dashRes, menuRes, invRes, tblRes, listenerRes, qrisCfgRes] =
+      await Promise.all([
+        fetch(dashUrl),
+        fetch("/api/menu"),
+        fetch("/api/inventory"),
+        fetch("/api/tables"),
+        isOwner ? fetch("/api/admin/listener-devices") : Promise.resolve(null),
+        isOwner ? fetch("/api/admin/qris-config") : Promise.resolve(null),
+      ]);
 
     if (dashRes.ok) setDashboard(await dashRes.json());
     if (menuRes.ok) {
@@ -366,7 +390,25 @@ export function AdminClient({
       setListenerDevices(ld.devices ?? []);
       setListenerSignals(ld.signals ?? []);
     }
-  }, [dateFilter, isOwner]);
+    if (qrisCfgRes && qrisCfgRes.ok) {
+      const qc = await qrisCfgRes.json();
+      if (qc.config) {
+        setQrisConfigMeta({
+          hasConfiguredQris: Boolean(qc.config.hasConfiguredQris),
+          mode: qc.config.mode ?? "COUNTER_QRIS_LISTENER",
+          updatedAt: qc.config.updatedAt ?? null,
+        });
+        if (!qrisConfigDirty) {
+          setQrisConfigForm({
+            merchantName: qc.config.merchantName ?? "TERAS RASA",
+            nmid: qc.config.nmid ?? "",
+            staticPayload: qc.config.staticPayload ?? "",
+            imageUrl: qc.config.imageUrl ?? "",
+          });
+        }
+      }
+    }
+  }, [dateFilter, isOwner, qrisConfigDirty]);
 
   useEffect(() => {
     if (typeof window !== "undefined") {
@@ -939,6 +981,154 @@ export function AdminClient({
     await navigator.clipboard.writeText(secretKey);
     setCopiedSecret(true);
     setTimeout(() => setCopiedSecret(false), 1800);
+  };
+
+  const handleMenuImageUpload = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setMenuImageBusy(true);
+    setMenuModalError(null);
+    try {
+      const dataUrl = await compressImageFileToDataUrl(file, {
+        maxDimension: 540,
+        quality: 0.84,
+      });
+      setMenuForm((prev) => ({ ...prev, imageUrl: dataUrl }));
+    } catch (err) {
+      setMenuModalError(
+        err instanceof Error
+          ? err.message
+          : "Gagal memproses gambar produk."
+      );
+    } finally {
+      setMenuImageBusy(false);
+    }
+  };
+
+  const handleMerchantQrisImageUpload = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file || !isOwner) return;
+    setQrisConfigBusy(true);
+    setQrisConfigError(null);
+    setQrisConfigFeedback(null);
+    setQrisDecodeInfo(null);
+    try {
+      const result = await decodeQrisFromImageFile(file);
+      setQrisConfigDirty(true);
+      if (result.decodedText && result.decodedText.startsWith("000201")) {
+        setQrisConfigForm((prev) => ({
+          ...prev,
+          staticPayload: result.decodedText ?? "",
+          imageUrl: "",
+          merchantName:
+            result.merchantNameHint &&
+            (!prev.merchantName.trim() || prev.merchantName === "TERAS RASA")
+              ? result.merchantNameHint
+              : prev.merchantName,
+        }));
+        setQrisDecodeInfo(
+          `Payload QRIS EMVCo berhasil dibaca otomatis (${result.decodedText.length} karakter).`
+        );
+      } else {
+        setQrisConfigForm((prev) => ({
+          ...prev,
+          staticPayload: "",
+          imageUrl: result.imageDataUrl,
+        }));
+        setQrisDecodeInfo(
+          "Gambar QRIS tersimpan sebagai tampilan foto langsung untuk kasir & meja (auto-decode EMVCo tidak ditemukan)."
+        );
+      }
+    } catch (err) {
+      setQrisConfigError(
+        err instanceof Error
+          ? err.message
+          : "Gagal membaca berkas gambar QRIS."
+      );
+    } finally {
+      setQrisConfigBusy(false);
+    }
+  };
+
+  const saveMerchantQrisConfig = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isOwner) return;
+    setQrisConfigBusy(true);
+    setQrisConfigError(null);
+    setQrisConfigFeedback(null);
+    try {
+      const res = await fetch("/api/admin/qris-config", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          merchantName: qrisConfigForm.merchantName,
+          nmid: qrisConfigForm.nmid,
+          staticPayload: qrisConfigForm.staticPayload,
+          imageUrl: qrisConfigForm.imageUrl,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setQrisConfigError(json.error ?? "Gagal menyimpan pengaturan QRIS.");
+        return;
+      }
+      setQrisConfigDirty(false);
+      setQrisDecodeInfo(null);
+      setQrisConfigFeedback(
+        "QRIS asli outlet berhasil disimpan dan langsung aktif di Kasir & Self-Order."
+      );
+      await loadAll();
+    } catch {
+      setQrisConfigError("Gangguan jaringan saat menyimpan pengaturan QRIS.");
+    } finally {
+      setQrisConfigBusy(false);
+    }
+  };
+
+  const resetMerchantQrisConfig = async () => {
+    if (!isOwner) return;
+    setQrisConfigBusy(true);
+    setQrisConfigError(null);
+    setQrisConfigFeedback(null);
+    setQrisDecodeInfo(null);
+    try {
+      const res = await fetch("/api/admin/qris-config", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          merchantName: "TERAS RASA",
+          nmid: "",
+          staticPayload: "",
+          imageUrl: "",
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setQrisConfigError(json.error ?? "Gagal mereset QRIS outlet.");
+        return;
+      }
+      setQrisConfigDirty(false);
+      setQrisConfigForm({
+        merchantName: "TERAS RASA",
+        nmid: "",
+        staticPayload: "",
+        imageUrl: "",
+      });
+      setQrisConfigFeedback(
+        "QRIS outlet dikembalikan ke mode bawaan / standee kasir."
+      );
+      await loadAll();
+    } catch {
+      setQrisConfigError("Gangguan jaringan saat mereset QRIS.");
+    } finally {
+      setQrisConfigBusy(false);
+    }
   };
 
   const handleVoidOrder = async (orderId: string, orderNumber: string) => {
@@ -1721,6 +1911,189 @@ export function AdminClient({
 
             {isOwner ? (
               <>
+                {/* Owner-only Real Merchant QRIS Configuration */}
+                <div className="card-heritage-brass space-y-4 p-5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <QrCode className="h-5 w-5 text-[#936F37]" />
+                      <div>
+                        <h4 className="font-editorial text-xl font-bold">
+                          QRIS Asli Outlet (Kasir &amp; Self-Order Meja)
+                        </h4>
+                        <p className="text-xs text-[#6C5547]">
+                          Unggah foto/gambar QRIS merchant asli atau tempel string payload EMVCo (<code>000201...</code>) agar Kasir dan Self-Order menampilkan QRIS resmi Teras Rasa.
+                        </p>
+                      </div>
+                    </div>
+                    <span
+                      className={`rounded-full px-3 py-1 text-[11px] font-bold ${
+                        qrisConfigMeta?.hasConfiguredQris
+                          ? "bg-[#2E6F40]/15 text-[#2E6F40]"
+                          : "bg-[#E5D9C7] text-[#6C5547]"
+                      }`}
+                    >
+                      {qrisConfigMeta?.mode === "EMVCO_QRIS_ACTIVE"
+                        ? "AKTIF · QRIS EMVCo"
+                        : qrisConfigMeta?.mode === "IMAGE_QRIS_ACTIVE"
+                          ? "AKTIF · GAMBAR QRIS"
+                          : "MODE STANDEE KASIR"}
+                    </span>
+                  </div>
+
+                  <form
+                    onSubmit={saveMerchantQrisConfig}
+                    className="grid gap-5 lg:grid-cols-[1fr_220px]"
+                  >
+                    <div className="space-y-3 text-xs">
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-[#3B281E] px-3.5 py-2 text-xs font-bold text-[#FAF6F0] hover:bg-[#2a1c14]">
+                          <Upload className="h-3.5 w-3.5 text-[#D9C096]" />
+                          {qrisConfigBusy
+                            ? "Memproses..."
+                            : "Upload Gambar / Screenshot QRIS"}
+                          <input
+                            type="file"
+                            accept="image/png,image/jpeg,image/webp"
+                            onChange={handleMerchantQrisImageUpload}
+                            className="sr-only"
+                          />
+                        </label>
+                        {qrisConfigForm.staticPayload.trim() ||
+                        qrisConfigForm.imageUrl.trim() ? (
+                          <button
+                            type="button"
+                            disabled={qrisConfigBusy}
+                            onClick={resetMerchantQrisConfig}
+                            className="rounded-xl border border-[#B83A2D]/40 px-3 py-2 text-xs font-semibold text-[#B83A2D] hover:bg-[#B83A2D]/10 disabled:opacity-50"
+                          >
+                            Reset QRIS
+                          </button>
+                        ) : null}
+                      </div>
+
+                      {qrisDecodeInfo ? (
+                        <div className="rounded-xl border border-[#2E6F40]/35 bg-[#2E6F40]/10 px-3 py-2 text-[11px] font-medium text-[#2E6F40]">
+                          {qrisDecodeInfo}
+                        </div>
+                      ) : null}
+
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        <div>
+                          <label className="font-semibold text-[#3B281E]">
+                            Nama Merchant QRIS
+                          </label>
+                          <input
+                            type="text"
+                            value={qrisConfigForm.merchantName}
+                            onChange={(e) => {
+                              setQrisConfigDirty(true);
+                              setQrisConfigForm((prev) => ({
+                                ...prev,
+                                merchantName: e.target.value,
+                              }));
+                            }}
+                            placeholder="Contoh: TERAS RASA CAFE"
+                            className="mt-1 w-full rounded-xl border border-[#E5D9C7] bg-[#F5EFE6] px-3 py-2 text-xs font-semibold text-[#3B281E]"
+                          />
+                        </div>
+                        <div>
+                          <label className="font-semibold text-[#3B281E]">
+                            NMID Merchant (Opsional)
+                          </label>
+                          <input
+                            type="text"
+                            value={qrisConfigForm.nmid}
+                            onChange={(e) => {
+                              setQrisConfigDirty(true);
+                              setQrisConfigForm((prev) => ({
+                                ...prev,
+                                nmid: e.target.value,
+                              }));
+                            }}
+                            placeholder="Contoh: ID1024xxxxxxxxx"
+                            className="mt-1 w-full rounded-xl border border-[#E5D9C7] bg-[#F5EFE6] px-3 py-2 font-mono text-xs text-[#3B281E]"
+                          />
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="font-semibold text-[#3B281E]">
+                          String Payload QRIS EMVCo (<code>000201...</code>)
+                        </label>
+                        <textarea
+                          rows={3}
+                          value={qrisConfigForm.staticPayload}
+                          onChange={(e) => {
+                            setQrisConfigDirty(true);
+                            setQrisConfigForm((prev) => ({
+                              ...prev,
+                              staticPayload: e.target.value,
+                            }));
+                          }}
+                          placeholder="Tempel string QRIS 000201... di sini atau unggah gambar QRIS di atas agar terisi otomatis"
+                          className="mt-1 w-full rounded-xl border border-[#E5D9C7] bg-[#F5EFE6] px-3 py-2 font-mono text-[11px] text-[#3B281E]"
+                        />
+                      </div>
+
+                      {qrisConfigError ? (
+                        <div className="rounded-xl border border-[#B83A2D]/35 bg-[#B83A2D]/10 px-3 py-2 font-semibold text-[#B83A2D]">
+                          {qrisConfigError}
+                        </div>
+                      ) : null}
+                      {qrisConfigFeedback ? (
+                        <div className="rounded-xl border border-[#2E6F40]/35 bg-[#2E6F40]/10 px-3 py-2 font-semibold text-[#2E6F40]">
+                          {qrisConfigFeedback}
+                        </div>
+                      ) : null}
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                        <span className="text-[11px] text-[#6C5547]">
+                          {qrisConfigMeta?.updatedAt
+                            ? `Terakhir diperbarui: ${formatDateId(qrisConfigMeta.updatedAt)} ${formatTimeShort(qrisConfigMeta.updatedAt)}`
+                            : "Belum disimpan ke database."}
+                        </span>
+                        <button
+                          type="submit"
+                          disabled={qrisConfigBusy}
+                          className="btn-brass rounded-xl px-4 py-2 text-xs font-bold disabled:opacity-50"
+                        >
+                          {qrisConfigBusy ? "Menyimpan..." : "Simpan QRIS Outlet"}
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-col items-center justify-center rounded-2xl border border-[#E5D9C7] bg-[#FAF6F0] p-4 text-center">
+                      <div className="mb-2 text-[11px] font-bold tracking-wide text-[#936F37] uppercase">
+                        Pratinjau QRIS Kasir
+                      </div>
+                      {qrisConfigForm.staticPayload.trim() ||
+                      qrisConfigForm.imageUrl.trim() ? (
+                        <QrCodeCanvas
+                          value={
+                            qrisConfigForm.staticPayload.trim() ||
+                            qrisConfigForm.imageUrl.trim()
+                          }
+                          size={168}
+                          alt={`Pratinjau QRIS ${qrisConfigForm.merchantName || "Teras Rasa"}`}
+                        />
+                      ) : (
+                        <div className="flex h-[168px] w-[168px] flex-col items-center justify-center rounded-xl border border-dashed border-[#B0894C]/50 bg-[#F5EFE6] px-3 text-[11px] text-[#6C5547]">
+                          <QrCode className="mb-1.5 h-7 w-7 text-[#B0894C]" />
+                          Belum ada QRIS tersimpan
+                        </div>
+                      )}
+                      <div className="mt-2 truncate text-xs font-bold text-[#3B281E]">
+                        {qrisConfigForm.merchantName || "TERAS RASA"}
+                      </div>
+                      {qrisConfigForm.nmid ? (
+                        <div className="font-mono text-[10px] text-[#6C5547]">
+                          {qrisConfigForm.nmid}
+                        </div>
+                      ) : null}
+                    </div>
+                  </form>
+                </div>
+
                 {/* Owner-only Android QRIS Listener Bridge Devices & Logs */}
                 <div className="card-heritage-brass space-y-4 p-5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -2450,39 +2823,85 @@ export function AdminClient({
                 </div>
               ) : null}
 
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="font-semibold">Stasiun KDS</label>
-                  <select
-                    value={menuForm.prepStation}
-                    onChange={(e) =>
-                      setMenuForm({
-                        ...menuForm,
-                        prepStation: e.target.value as "BAR" | "KITCHEN",
-                      })
-                    }
-                    className="mt-1 w-full rounded-xl border border-[#E5D9C7] bg-[#F5EFE6] px-3 py-2 text-sm"
-                  >
-                    <option value="BAR">Barista (BAR)</option>
-                    <option value="KITCHEN">Dapur (KITCHEN)</option>
-                  </select>
+              <div className="rounded-xl border border-[#E5D9C7] bg-[#F5EFE6]/65 p-3">
+                <label className="font-semibold text-[#3B281E]">
+                  Gambar / Foto Produk
+                </label>
+                <div className="mt-2 flex flex-wrap items-center gap-3">
+                  <img
+                    src={menuForm.imageUrl || "/menu/kopi-tubruk.svg"}
+                    alt={menuForm.name || "Pratinjau Menu"}
+                    className="h-16 w-16 shrink-0 rounded-xl border border-[#E5D9C7] bg-white object-cover"
+                  />
+                  <div className="min-w-0 flex-1 space-y-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-[#3B281E] px-3 py-1.5 text-[11px] font-bold text-[#FAF6F0] hover:bg-[#2a1c14]">
+                        <ImagePlus className="h-3.5 w-3.5 text-[#D9C096]" />
+                        {menuImageBusy ? "Memproses..." : "Upload Foto Produk"}
+                        <input
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp,image/gif"
+                          onChange={handleMenuImageUpload}
+                          className="sr-only"
+                        />
+                      </label>
+                      <select
+                        aria-label="Pilih ilustrasi bawaan"
+                        value={
+                          IMAGE_CHOICES.some(
+                            (img) => img.url === menuForm.imageUrl
+                          )
+                            ? menuForm.imageUrl
+                            : ""
+                        }
+                        onChange={(e) => {
+                          if (e.target.value) {
+                            setMenuForm({
+                              ...menuForm,
+                              imageUrl: e.target.value,
+                            });
+                          }
+                        }}
+                        className="rounded-lg border border-[#E5D9C7] bg-white px-2.5 py-1.5 text-[11px] text-[#3B281E]"
+                      >
+                        <option value="" disabled>
+                          -- Foto Upload / URL Kustom --
+                        </option>
+                        {IMAGE_CHOICES.map((img) => (
+                          <option key={img.url} value={img.url}>
+                            Ilustrasi: {img.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <input
+                      type="text"
+                      value={menuForm.imageUrl}
+                      onChange={(e) =>
+                        setMenuForm({ ...menuForm, imageUrl: e.target.value })
+                      }
+                      placeholder="Upload foto di atas atau tempel URL gambar https://..."
+                      className="w-full rounded-lg border border-[#E5D9C7] bg-white px-2.5 py-1.5 font-mono text-[11px] text-[#6C5547]"
+                    />
+                  </div>
                 </div>
-                <div>
-                  <label className="font-semibold">Ilustrasi Menu</label>
-                  <select
-                    value={menuForm.imageUrl}
-                    onChange={(e) =>
-                      setMenuForm({ ...menuForm, imageUrl: e.target.value })
-                    }
-                    className="mt-1 w-full rounded-xl border border-[#E5D9C7] bg-[#F5EFE6] px-3 py-2 text-sm"
-                  >
-                    {IMAGE_CHOICES.map((img) => (
-                      <option key={img.url} value={img.url}>
-                        {img.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+              </div>
+
+              <div>
+                <label className="font-semibold">Stasiun KDS</label>
+                <select
+                  value={menuForm.prepStation}
+                  onChange={(e) =>
+                    setMenuForm({
+                      ...menuForm,
+                      prepStation: e.target.value as "BAR" | "KITCHEN",
+                    })
+                  }
+                  className="mt-1 w-full rounded-xl border border-[#E5D9C7] bg-[#F5EFE6] px-3 py-2 text-sm"
+                >
+                  <option value="BAR">Barista (BAR)</option>
+                  <option value="KITCHEN">Dapur (KITCHEN)</option>
+                </select>
               </div>
 
               <div>

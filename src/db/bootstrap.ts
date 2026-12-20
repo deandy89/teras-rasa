@@ -40,7 +40,7 @@ CREATE TABLE IF NOT EXISTS menu_items (
   name VARCHAR(120) NOT NULL,
   description TEXT NOT NULL DEFAULT '',
   price INTEGER NOT NULL,
-  image_url VARCHAR(255) NOT NULL,
+  image_url TEXT NOT NULL,
   prep_station VARCHAR(20) NOT NULL DEFAULT 'BAR',
   is_available BOOLEAN NOT NULL DEFAULT TRUE,
   is_favorite BOOLEAN NOT NULL DEFAULT FALSE,
@@ -215,6 +215,14 @@ CREATE TABLE IF NOT EXISTS qris_signal_logs (
   raw_payload JSONB,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+CREATE TABLE IF NOT EXISTS store_settings (
+  key VARCHAR(80) PRIMARY KEY,
+  value TEXT NOT NULL DEFAULT '',
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE menu_items ALTER COLUMN image_url TYPE TEXT;
 `;
 
 async function seedInitialData() {

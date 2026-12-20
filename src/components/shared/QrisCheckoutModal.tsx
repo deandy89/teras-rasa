@@ -14,6 +14,8 @@ export interface QrisModalData {
   qrisString: string | null;
   gatewayRefId: string;
   expiresAt: string;
+  merchantName?: string;
+  nmid?: string;
 }
 
 export function QrisCheckoutModal({
@@ -132,16 +134,40 @@ export function QrisCheckoutModal({
         ) : (
           <>
             <div className="my-4 flex flex-col items-center">
+              {data.merchantName || data.nmid ? (
+                <div className="mb-2 text-center">
+                  {data.merchantName ? (
+                    <div className="text-xs font-bold tracking-wide text-[#3B281E]">
+                      {data.merchantName}
+                    </div>
+                  ) : null}
+                  {data.nmid ? (
+                    <div className="font-mono text-[10px] text-[#6C5547]">
+                      NMID: {data.nmid}
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
               {data.qrisString ? (
-                <QrCodeCanvas
-                  value={data.qrisString}
-                  size={210}
-                  alt={`QRIS Teras Rasa untuk ${data.orderNumber}`}
-                />
+                <>
+                  <QrCodeCanvas
+                    value={data.qrisString}
+                    size={210}
+                    alt={`QRIS ${data.merchantName || "Teras Rasa"} untuk ${data.orderNumber}`}
+                  />
+                  <p className="mt-2 max-w-xs text-center text-[11px] text-[#6C5547]">
+                    Pindai QRIS resmi{" "}
+                    <strong>{data.merchantName || "Teras Rasa"}</strong> di atas
+                    dan pastikan nominal transfer tepat{" "}
+                    <strong>{formatRupiah(data.totalAmount)}</strong>.
+                  </p>
+                </>
               ) : (
                 <div className="w-full rounded-2xl border border-[#B0894C]/45 bg-[#FAF6F0] p-4 text-center">
                   <p className="text-xs font-semibold text-[#6C5547]">
-                    Pindai kode QRIS resmi <strong>Teras Rasa</strong> di kasir / meja dan masukkan nominal tepat:
+                    Pindai kode QRIS resmi{" "}
+                    <strong>{data.merchantName || "Teras Rasa"}</strong> di
+                    kasir / meja dan masukkan nominal tepat:
                   </p>
                   <p className="tabular-nums mt-2 text-2xl font-bold text-[#3B281E]">
                     {formatRupiah(data.totalAmount)}

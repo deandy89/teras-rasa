@@ -98,7 +98,7 @@ export async function createOrderWithOptionalPayment(input: CreateOrderInput) {
 
   const qrisCharge =
     method === "QRIS"
-      ? createPendingQrisPaymentIntent({
+      ? await createPendingQrisPaymentIntent({
           orderNumber,
         })
       : null;
@@ -215,7 +215,11 @@ export async function createOrderWithOptionalPayment(input: CreateOrderInput) {
         })
         .returning();
 
-      createdPayment = paymentRow;
+      createdPayment = {
+        ...paymentRow,
+        merchantName: qrisCharge.merchantName,
+        nmid: qrisCharge.nmid,
+      };
 
       await tx.insert(paymentAuditLogs).values({
         paymentId: paymentRow.id,

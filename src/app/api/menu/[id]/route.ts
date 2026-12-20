@@ -2,9 +2,11 @@ import { NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { getDb } from "@/db";
 import { ensureDbReady } from "@/db/bootstrap";
-import { menuItems, menuRecipes } from "@/db/schema";
+import { categories, menuItems, menuRecipes } from "@/db/schema";
 import { publishEvent } from "@/lib/events";
 import { assertStaffPermission } from "@/lib/auth";
+import { UUID_PATTERN } from "@/lib/categories";
+import { validateProductImageUrl } from "@/lib/images";
 
 export async function PATCH(
   req: Request,
@@ -31,11 +33,36 @@ export async function PATCH(
     };
 
     const updates: Partial<typeof menuItems.$inferInsert> = {};
-    if (body.categoryId !== undefined) updates.categoryId = body.categoryId;
+    if (body.categoryId !== undefined) {
+      if (!UUID_PATTERN.test(body.categoryId)) {
+        return NextResponse.json(
+          { error: "ID kategori tidak valid." },
+          { status: 400 }
+        );
+      }
+      const [catExists] = await db
+        .select({ id: categories.id })
+        .from(categories)
+        .where(eq(categories.id, body.categoryId))
+        .limit(1);
+      if (!catExists) {
+        return NextResponse.json(
+          { error: "Kategori yang dipilih tidak ditemukan." },
+          { status: 400 }
+        );
+      }
+      updates.categoryId = body.categoryId;
+    }
     if (body.name !== undefined) updates.name = body.name.trim();
     if (body.description !== undefined) updates.description = body.description;
     if (body.price !== undefined) updates.price = Math.round(body.price);
-    if (body.imageUrl !== undefined) updates.imageUrl = body.imageUrl;
+    if (body.imageUrl !== undefined) {
+      const check = validateProductImageUrl(body.imageUrl);
+      if (!check.ok) {
+        return NextResponse.json({ error: check.error }, { status: 400 });
+      }
+      updates.imageUrl = check.value;
+    }
     if (body.prepStation !== undefined) updates.prepStation = body.prepStation;
     if (body.isAvailable !== undefined) updates.isAvailable = body.isAvailable;
     if (body.isFavorite !== undefined) updates.isFavorite = body.isFavorite;

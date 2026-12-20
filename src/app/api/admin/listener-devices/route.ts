@@ -5,7 +5,7 @@ import { getDb, isExternalPostgres } from "@/db";
 import { ensureDbReady } from "@/db/bootstrap";
 import { orders, qrisListenerDevices, qrisSignalLogs } from "@/db/schema";
 import { assertStaffPermission, recordAccessAudit } from "@/lib/auth";
-import { getStaticMerchantQrisPayload } from "@/lib/qris";
+import { getMerchantQrisConfig } from "@/lib/qris";
 import { APP_VERSION } from "@/lib/version";
 
 export const dynamic = "force-dynamic";
@@ -76,6 +76,8 @@ export async function GET(request: NextRequest) {
 
   const orderMap = new Map(recentOrders.map((o) => [o.id, o]));
 
+  const qrisConfig = await getMerchantQrisConfig();
+
   return NextResponse.json({
     systemConfig: {
       appVersion: APP_VERSION,
@@ -84,7 +86,8 @@ export async function GET(request: NextRequest) {
       databaseMode: isExternalPostgres()
         ? "EXTERNAL_POSTGRES"
         : "EMBEDDED_PGLITE",
-      hasStaticQrisPayload: Boolean(getStaticMerchantQrisPayload()),
+      hasStaticQrisPayload: qrisConfig.hasConfiguredQris,
+      qrisMode: qrisConfig.mode,
       hasDatabaseUrl: Boolean(process.env.DATABASE_URL?.trim()),
       hasSessionSecret: Boolean(process.env.AUTH_SESSION_SECRET?.trim()),
       pendingQrisCount: pendingQrisOrders.length,

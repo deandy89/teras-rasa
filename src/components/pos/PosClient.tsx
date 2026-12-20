@@ -132,6 +132,12 @@ export function PosClient({
   const [recentQrisSignals, setRecentQrisSignals] = useState<PosQrisSignalItem[]>([]);
   const [lowStockAlerts, setLowStockAlerts] = useState<LowStockItem[]>([]);
   const [shiftState, setShiftState] = useState<ShiftState | null>(null);
+  const [qrisMeta, setQrisMeta] = useState<{
+    merchantName: string;
+    nmid: string;
+    hasConfiguredQris: boolean;
+    mode: string;
+  } | null>(null);
 
   const [activeCategory, setActiveCategory] = useState<string>("all");
   const [searchQuery, setSearchQuery] = useState("");
@@ -233,6 +239,7 @@ export function PosClient({
         setCategories(menuData.categories ?? []);
         setMenuItems(menuData.menuItems ?? []);
         setTables(menuData.tables ?? []);
+        setQrisMeta(menuData.qrisMeta ?? null);
 
         if (offlineDb) {
           await offlineDb.menuItems.clear();
@@ -513,6 +520,8 @@ export function PosClient({
           qrisString: json.payment.qrisString ?? null,
           gatewayRefId: json.payment.gatewayRefId,
           expiresAt: json.payment.expiresAt,
+          merchantName: json.payment.merchantName ?? qrisMeta?.merchantName,
+          nmid: json.payment.nmid ?? qrisMeta?.nmid,
         });
       } else {
         setReceiptModal({
@@ -1033,6 +1042,32 @@ export function PosClient({
                   })}
                 </div>
               </div>
+
+              {paymentMethod === "QRIS" && items.length > 0 ? (
+                <div className="mt-3 rounded-xl border border-[#B0894C]/45 bg-[#FAF6F0] px-3 py-2 text-[11px] text-[#3B281E]">
+                  <div className="flex items-center justify-between gap-2 font-bold">
+                    <span>
+                      {qrisMeta?.hasConfiguredQris
+                        ? `QRIS Asli: ${qrisMeta.merchantName}`
+                        : "QRIS Teras Rasa Listener"}
+                    </span>
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[10px] ${
+                        qrisMeta?.hasConfiguredQris
+                          ? "bg-[#2E6F40]/15 text-[#2E6F40]"
+                          : "bg-[#E5D9C7] text-[#6C5547]"
+                      }`}
+                    >
+                      {qrisMeta?.hasConfiguredQris ? "Terkonfigurasi" : "Standee"}
+                    </span>
+                  </div>
+                  {qrisMeta?.nmid ? (
+                    <div className="mt-0.5 font-mono text-[10px] text-[#6C5547]">
+                      NMID: {qrisMeta.nmid}
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
 
               {/* Cash Quick Change Calculator */}
               {paymentMethod === "CASH" && items.length > 0 ? (

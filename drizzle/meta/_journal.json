@@ -8,6 +8,13 @@
       "when": 1796550127575,
       "tag": "0000_thin_mauler",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1797758823729,
+      "tag": "0001_absent_mandarin",
+      "breakpoints": true
     }
   ]
 }

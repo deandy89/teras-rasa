@@ -480,6 +480,8 @@ async function runSuite() {
   assert.equal(patchedCat.name, "Mocktail & Mojito");
   assert.equal(patchedCat.slug, "mocktail-mojito");
 
+  const samplePngDataUrl =
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
   const tempMenuRes = await fetch(`${BASE}/api/menu`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Cookie: managerCookie },
@@ -487,10 +489,26 @@ async function runSuite() {
       categoryId: createdCat.id,
       name: "Blackcurrant Mojito CI",
       price: 15000,
+      imageUrl: samplePngDataUrl,
     }),
   });
   assert.equal(tempMenuRes.status, 201);
   const tempMenu = (await tempMenuRes.json()).menuItem;
+  assert.equal(tempMenu.imageUrl, samplePngDataUrl);
+
+  // XSS / SVG data-URL image must be rejected cleanly (400)
+  assert.equal(
+    (
+      await fetch(`${BASE}/api/menu/${tempMenu.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", Cookie: managerCookie },
+        body: JSON.stringify({
+          imageUrl: "data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=",
+        }),
+      })
+    ).status,
+    400
+  );
 
   // Deleting category with items without reassign must be blocked (400)
   assert.equal(
@@ -598,6 +616,68 @@ async function runSuite() {
     false,
     "Secret key must never be logged into access_audit_logs"
   );
+
+  // Owner-only Real Merchant QRIS Configuration + Checkout Propagation
+  assert.equal(
+    (await fetch(`${BASE}/api/admin/qris-config`, { headers: { Cookie: managerCookie } }))
+      .status,
+    403
+  );
+  assert.equal(
+    (
+      await fetch(`${BASE}/api/admin/qris-config`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", Cookie: ownerCookie },
+        body: JSON.stringify({
+          merchantName: "TERAS RASA NUSANTARA",
+          staticPayload: "INVALID-NON-EMVCO",
+        }),
+      })
+    ).status,
+    400
+  );
+
+  const sampleEmvcoPayload =
+    "00020101021126590014COM.GO-JEK.WWW01189360091430000012340210G1234567890303UME51440014ID.CO.QRIS.WWW0215ID10240000000010303UME5204581253033605802ID5910TERAS RASA6007BANDUNG6105401156304ABCD";
+  const saveQrisCfgRes = await fetch(`${BASE}/api/admin/qris-config`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json", Cookie: ownerCookie },
+    body: JSON.stringify({
+      merchantName: "TERAS RASA NUSANTARA",
+      nmid: "ID1024000000001",
+      staticPayload: sampleEmvcoPayload,
+      imageUrl: "",
+    }),
+  });
+  assert.equal(saveQrisCfgRes.status, 200);
+  const savedQrisCfg = (await saveQrisCfgRes.json()).config;
+  assert.equal(savedQrisCfg.mode, "EMVCO_QRIS_ACTIVE");
+  assert.equal(savedQrisCfg.hasConfiguredQris, true);
+
+  const healthAfterQris = await (await fetch(`${BASE}/api/health`)).json();
+  assert.equal(healthAfterQris.qrisMode, "EMVCO_QRIS_ACTIVE");
+  assert.equal(healthAfterQris.hasConfiguredQris, true);
+
+  const menuAfterQris = await (await fetch(`${BASE}/api/menu`)).json();
+  assert.equal(menuAfterQris.qrisMeta.hasConfiguredQris, true);
+  assert.equal(menuAfterQris.qrisMeta.merchantName, "TERAS RASA NUSANTARA");
+  assert.equal(menuAfterQris.qrisMeta.nmid, "ID1024000000001");
+
+  const realQrOrderRes = await fetch(`${BASE}/api/orders`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Cookie: tableCookie },
+    body: JSON.stringify({
+      tableNumber: "Meja 12",
+      customerName: "CI Real QRIS",
+      orderSource: "QR_SELF_ORDER",
+      paymentMethod: "QRIS",
+      items: [{ menuItemId: kopi.id, quantity: 1 }],
+    }),
+  });
+  assert.equal(realQrOrderRes.status, 201);
+  const realQrOrder = await realQrOrderRes.json();
+  assert.equal(realQrOrder.payment.qrisString, sampleEmvcoPayload);
+  assert.equal(realQrOrder.payment.merchantName, "TERAS RASA NUSANTARA");
 
   // Disabled device is rejected with 403
   await fetch(`${BASE}/api/admin/listener-devices`, {

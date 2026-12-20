@@ -110,7 +110,7 @@ export async function PATCH(
       const verifiedCashierName = guard.session.name;
 
       // Prepare QRIS payment intent outside DB transaction if paymentMethod === 'QRIS'
-      let preCreatedQris: ReturnType<typeof createPendingQrisPaymentIntent> | null =
+      let preCreatedQris: Awaited<ReturnType<typeof createPendingQrisPaymentIntent>> | null =
         null;
       if (body.paymentMethod === "QRIS") {
         const [existingOrder] = await db
@@ -130,7 +130,7 @@ export async function PATCH(
             { status: 400 }
           );
         }
-        preCreatedQris = createPendingQrisPaymentIntent({
+        preCreatedQris = await createPendingQrisPaymentIntent({
           orderNumber: existingOrder.orderNumber,
         });
       }
@@ -265,7 +265,11 @@ export async function PATCH(
 
         return {
           order: updatedOrder,
-          payment: paymentRow,
+          payment: {
+            ...paymentRow,
+            merchantName: preCreatedQris.merchantName,
+            nmid: preCreatedQris.nmid,
+          },
           alerts: [] as string[],
         };
       });

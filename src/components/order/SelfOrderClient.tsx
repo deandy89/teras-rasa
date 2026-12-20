@@ -116,6 +116,12 @@ export function SelfOrderClient({ tableCode }: { tableCode: string }) {
   const [submitting, setSubmitting] = useState(false);
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
   const [qrisModal, setQrisModal] = useState<QrisModalData | null>(null);
+  const [qrisMeta, setQrisMeta] = useState<{
+    merchantName: string;
+    nmid: string;
+    hasConfiguredQris: boolean;
+    mode: string;
+  } | null>(null);
   const [trackedOrder, setTrackedOrder] = useState<ActiveTrackedOrder | null>(
     null
   );
@@ -129,6 +135,7 @@ export function SelfOrderClient({ tableCode }: { tableCode: string }) {
       const data = await res.json();
       setCategories(data.categories ?? []);
       setMenuItems(data.menuItems ?? []);
+      setQrisMeta(data.qrisMeta ?? null);
       const matched = (data.tables ?? []).find(
         (t: CafeTable) => t.code.toLowerCase() === tableCode.toLowerCase()
       );
@@ -294,6 +301,8 @@ export function SelfOrderClient({ tableCode }: { tableCode: string }) {
           qrisString: json.payment.qrisString ?? null,
           gatewayRefId: json.payment.gatewayRefId,
           expiresAt: json.payment.expiresAt,
+          merchantName: json.payment.merchantName ?? qrisMeta?.merchantName,
+          nmid: json.payment.nmid ?? qrisMeta?.nmid,
         });
       } else {
         clearCart();
@@ -796,6 +805,14 @@ export function SelfOrderClient({ tableCode }: { tableCode: string }) {
                 {checkoutError ? (
                   <p className="mt-2 text-xs font-medium text-[#B83A2D]">
                     {checkoutError}
+                  </p>
+                ) : null}
+
+                {qrisMeta?.hasConfiguredQris ? (
+                  <p className="mt-2 text-[11px] font-medium text-[#2E6F40]">
+                    Pembayaran QRIS langsung ke{" "}
+                    <strong>{qrisMeta.merchantName}</strong>
+                    {qrisMeta.nmid ? ` (NMID: ${qrisMeta.nmid})` : ""}
                   </p>
                 ) : null}
 

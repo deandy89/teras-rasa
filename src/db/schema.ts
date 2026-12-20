@@ -33,7 +33,7 @@ export const menuItems = pgTable("menu_items", {
   name: varchar("name", { length: 120 }).notNull(),
   description: text("description").notNull().default(""),
   price: integer("price").notNull(),
-  imageUrl: varchar("image_url", { length: 255 }).notNull(),
+  imageUrl: text("image_url").notNull(),
   prepStation: varchar("prep_station", { length: 20 }).notNull().default("BAR"),
   isAvailable: boolean("is_available").notNull().default(true),
   isFavorite: boolean("is_favorite").notNull().default(false),
@@ -246,4 +246,11 @@ export const qrisSignalLogs = pgTable("qris_signal_logs", {
   matchStatus: varchar("match_status", { length: 30 }).notNull(), // 'MATCHED' | 'UNMATCHED' | 'AMBIGUOUS' | 'AMOUNT_MISMATCH' | 'IGNORED'
   rawPayload: jsonb("raw_payload"),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+// 12. Pengaturan Outlet & QRIS Asli
+export const storeSettings = pgTable("store_settings", {
+  key: varchar("key", { length: 80 }).primaryKey(),
+  value: text("value").notNull().default(""),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 });
